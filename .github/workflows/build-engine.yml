@@ -1,13 +1,21 @@
-name: Build engine DLL (ps5-rs)
+name: Build engine (ps5-rs)
 
-# Only the C engine (lib/) plus lib/src/shim.c as chiaki.dll; no Qt, no GUI.
+# The only workflow of the engine-dll branch: the C engine (lib/) plus lib/src/shim.c
+#  - windows: chiaki.dll with FFmpeg (d3d11va, zero-copy) for ps5.exe
+#  - android: libchiaki.so for arm64-v8a and armeabi-v7a, no FFmpeg (video leaves the shim
+#    compressed, PS5_PIX_ENCODED, for MediaCodec); OpenSSL is built first per ABI
+# A newer push to the branch cancels the run still going.
 on:
   workflow_dispatch:
   push:
     branches: [engine-dll]
 
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  engine-dll:
+  windows:
     runs-on: windows-latest
     env:
       CC: clang-cl.exe
@@ -131,4 +139,110 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: chiaki-engine-dll
+          path: engine-out
+
+  android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            openssl_target: android-arm64
+          - abi: armeabi-v7a
+            openssl_target: android-arm
+    env:
+      API: 24
+      OPENSSL_VERSION: 3.0.15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ninja-build protobuf-compiler
+          python3 -m pip install --user --upgrade protobuf grpcio-tools
+          echo "NDK=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+
+      - name: Cache OpenSSL
+        id: ossl-cache
+        uses: actions/cache@v4
+        with:
+          path: ossl
+          key: openssl-${{ env.OPENSSL_VERSION }}-${{ matrix.abi }}-api${{ env.API }}-${{ hashFiles('.github/workflows/build-engine-android.yml') }}
+
+      - name: Build OpenSSL
+        if: steps.ossl-cache.outputs.cache-hit != 'true'
+        run: |
+          set -o pipefail
+          trap 'tail -n 25 $GITHUB_WORKSPACE/step.log | sed "s/^/::error::/"' ERR
+          exec > >(tee $GITHUB_WORKSPACE/step.log) 2>&1
+          curl -fsSL -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz
+          tar xzf openssl.tar.gz
+          cd openssl-${OPENSSL_VERSION}
+          export ANDROID_NDK_ROOT=$NDK
+          export PATH=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+          ./Configure ${{ matrix.openssl_target }} -D__ANDROID_API__=$API no-shared no-tests --prefix=$GITHUB_WORKSPACE/ossl --libdir=lib
+          make -j$(nproc) build_libs
+          make install_dev
+
+      - name: Configure
+        run: |
+          set -o pipefail
+          trap 'tail -n 25 $GITHUB_WORKSPACE/step.log | sed "s/^/::error::/"' ERR
+          exec > >(tee $GITHUB_WORKSPACE/step.log) 2>&1
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=${{ matrix.abi }} \
+            -DANDROID_PLATFORM=android-$API \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_FIND_ROOT_PATH=$GITHUB_WORKSPACE/ossl \
+            -DOPENSSL_ROOT_DIR=$GITHUB_WORKSPACE/ossl \
+            -DOPENSSL_USE_STATIC_LIBS=ON \
+            -DCURL_USE_OPENSSL=ON \
+            -DCHIAKI_ENABLE_GUI=OFF \
+            -DCHIAKI_ENABLE_CLI=OFF \
+            -DCHIAKI_ENABLE_TESTS=OFF \
+            -DCHIAKI_ENABLE_SETSU=OFF \
+            -DCHIAKI_ENABLE_STEAMDECK_NATIVE=OFF \
+            -DCHIAKI_ENABLE_STEAM_SHORTCUT=OFF \
+            -DCHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER=OFF \
+            -DCHIAKI_ENABLE_SPEEX=OFF \
+            -DCHIAKI_ENABLE_FFMPEG_DECODER=OFF \
+            -DCHIAKI_ENABLE_PI_DECODER=OFF \
+            -DCHIAKI_LIB_ENABLE_OPUS=ON \
+            -DCHIAKI_LIB_OPUS_EXTERNAL_PROJECT=ON \
+            -DCHIAKI_LIB_JSONC_EXTERNAL_PROJECT=ON \
+            -DCHIAKI_LIB_MINIUPNPC_EXTERNAL_PROJECT=ON \
+            -DCHIAKI_BUILD_ENGINE_DLL=ON \
+            -DPROTOC=$(which protoc) \
+            -DPYTHON_EXECUTABLE=$(which python3)
+
+      - name: Build
+        run: |
+          set -o pipefail
+          trap 'grep -E "error|Error" $GITHUB_WORKSPACE/step.log | tail -n 20 | sed "s/^/::error::/"' ERR
+          exec > >(tee $GITHUB_WORKSPACE/step.log) 2>&1
+          cmake --build build --target chiaki-engine
+
+      - name: Package
+        run: |
+          out=engine-out/${{ matrix.abi }}
+          mkdir -p $out
+          so=$(find build -name libchiaki.so | head -1)
+          cp $so $out/
+          $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded $out/libchiaki.so
+          cp lib/include/chiaki/ps5shim.h engine-out/
+          R=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf
+          echo "exported:"; $R --dyn-syms $out/libchiaki.so | grep -o 'ps5_[a-z_]*' | sort -u
+          echo "needs:"; $R -d $out/libchiaki.so | grep NEEDED
+          ls -la $out
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: chiaki-engine-android-${{ matrix.abi }}
           path: engine-out
