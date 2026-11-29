@@ -98,6 +98,11 @@ void *chiaki_aia_trust_store(CURL *connection)
 		return store;
 	}
 #endif
+	/* CURLINFO_CAINFO is curl's built-in default, not what the handle was given. A build
+	 * without a default (Android: the app sets SSL_CERT_FILE and every handle gets it as
+	 * CURLOPT_CAINFO) has none, so take the same file here. */
+	if(!file && !path)
+		file = getenv("SSL_CERT_FILE");
 	if((!file && !path) || X509_STORE_load_locations(store, file, path) != 1)
 		goto error;
 	return store;
