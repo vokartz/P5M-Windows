@@ -256,6 +256,12 @@ if(CHIAKI_BUILD_ENGINE_DLL)
 		target_link_libraries(chiaki-engine PRIVATE d3d11 dxguid)
 	endif()
 	if(ANDROID)
+		# OpenSSL 3.0's default certificate paths go through an OSSL_STORE loader that the
+		# static Android build does not register ("STORE routines::unregistered scheme"), so
+		# every curl handle of the engine gets the certificate file directly: curl_easy_init
+		# is redirected to chiaki_curl_easy_init (shim.c), which sets CURLOPT_CAINFO from
+		# SSL_CERT_FILE (written by the app).
+		target_compile_definitions(chiaki-lib PRIVATE curl_easy_init=chiaki_curl_easy_init)
 		# libchiaki.so for the Android app; 16 KB pages for Android 15 devices
 		target_link_libraries(chiaki-engine PRIVATE log)
 		target_link_options(chiaki-engine PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")

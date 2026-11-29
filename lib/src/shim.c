@@ -587,6 +587,22 @@ static void list_log_cb(ChiakiLogLevel level, const char *msg, void *user)
 
 PS5SHIM_API const char *ps5_psn_last_error(void) { return list_error; }
 
+#ifdef __ANDROID__
+/* Every curl handle of the engine comes from here on Android (lib/CMakeLists.txt redirects
+ * curl_easy_init for chiaki-lib): the certificate file is set directly, see there. */
+CURL *chiaki_curl_easy_init(void)
+{
+	CURL *c = curl_easy_init();
+	const char *f = getenv("SSL_CERT_FILE");
+	if(c && f && f[0])
+		curl_easy_setopt(c, CURLOPT_CAINFO, f);
+	return c;
+}
+#define PS5_CURL_INIT chiaki_curl_easy_init
+#else
+#define PS5_CURL_INIT curl_easy_init
+#endif
+
 static size_t discard_cb(char *p, size_t size, size_t n, void *user)
 {
 	(void)p; (void)user;
@@ -600,7 +616,7 @@ PS5SHIM_API int32_t ps5_https_check(const char *url, char *out, int32_t out_len)
 {
 	char eb[CURL_ERROR_SIZE];
 	eb[0] = 0;
-	CURL *c = curl_easy_init();
+	CURL *c = PS5_CURL_INIT();
 	if(!c)
 	{
 		snprintf(out, (size_t)out_len, "curl could not start");
