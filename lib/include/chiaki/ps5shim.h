@@ -127,6 +127,9 @@ PS5SHIM_API int32_t ps5_psn_list_devices(const char *psn_token, int32_t ps5, Ps5
 /* After ps5_psn_list_devices failed: the engine's reason (empty if none), valid until the
  * next call on the same thread. */
 PS5SHIM_API const char *ps5_psn_last_error(void);
+/* Diagnostics: one HTTPS request through the engine's curl; a readable report in `out`.
+ * Returns the curl result (0 = fine). */
+PS5SHIM_API int32_t ps5_https_check(const char *url, char *out, int32_t out_len);
 
 #ifdef __cplusplus
 }

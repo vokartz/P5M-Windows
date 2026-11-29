@@ -13,6 +13,8 @@
 #include <chiaki/remote/holepunch.h>
 #include <chiaki/time.h>
 
+#include <curl/curl.h>
+
 /* Without FFmpeg (Android) the shim hands the compressed frames to the caller
  * (PS5_PIX_ENCODED); the platform's own decoder does the rest. */
 #if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
@@ -584,6 +586,45 @@ static void list_log_cb(ChiakiLogLevel level, const char *msg, void *user)
 }
 
 PS5SHIM_API const char *ps5_psn_last_error(void) { return list_error; }
+
+static size_t discard_cb(char *p, size_t size, size_t n, void *user)
+{
+	(void)p; (void)user;
+	return size * n;
+}
+
+/* One HTTPS request through the engine's own curl / TLS, for finding out why PSN requests
+ * fail on a platform: writes curl and TLS versions, the curl result with its detailed error
+ * text, the certificate check result and where certificates are read from. */
+PS5SHIM_API int32_t ps5_https_check(const char *url, char *out, int32_t out_len)
+{
+	char eb[CURL_ERROR_SIZE];
+	eb[0] = 0;
+	CURL *c = curl_easy_init();
+	if(!c)
+	{
+		snprintf(out, (size_t)out_len, "curl could not start");
+		return -1;
+	}
+	curl_easy_setopt(c, CURLOPT_URL, url);
+	curl_easy_setopt(c, CURLOPT_ERRORBUFFER, eb);
+	curl_easy_setopt(c, CURLOPT_NOBODY, 1L);
+	curl_easy_setopt(c, CURLOPT_TIMEOUT, 10L);
+	curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, discard_cb);
+	CURLcode r = curl_easy_perform(c);
+	long verify = 0, code = 0;
+	curl_easy_getinfo(c, CURLINFO_SSL_VERIFYRESULT, &verify);
+	curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
+	char *ca = NULL;
+	curl_easy_getinfo(c, CURLINFO_CAINFO, &ca);
+	const curl_version_info_data *v = curl_version_info(CURLVERSION_NOW);
+	const char *env = getenv("SSL_CERT_FILE");
+	snprintf(out, (size_t)out_len, "curl %s with %s; result %d (%s): %s; certificate check %ld; HTTP %ld; CA file %s; SSL_CERT_FILE %s",
+		v ? v->version : "?", v && v->ssl_version ? v->ssl_version : "?", (int)r, curl_easy_strerror(r), eb,
+		verify, code, ca ? ca : "none", env ? env : "unset");
+	curl_easy_cleanup(c);
+	return (int32_t)r;
+}
 
 PS5SHIM_API int32_t ps5_psn_list_devices(const char *psn_token, int32_t ps5, Ps5Device *out, int32_t max)
 {
