@@ -53,7 +53,7 @@ jobs:
           cd openssl-${OPENSSL_VERSION}
           export ANDROID_NDK_ROOT=$NDK
           export PATH=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
-          ./Configure ${{ matrix.openssl_target }} -D__ANDROID_API__=$API no-shared no-tests no-apps --prefix=$GITHUB_WORKSPACE/ossl --libdir=lib
+          ./Configure ${{ matrix.openssl_target }} -D__ANDROID_API__=$API no-shared no-tests --prefix=$GITHUB_WORKSPACE/ossl --libdir=lib
           make -j$(nproc) build_libs
           make install_dev
 
