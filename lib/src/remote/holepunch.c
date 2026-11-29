@@ -2287,6 +2287,9 @@ ws_connect_attempt:
             else {
                 const char *ca_path = NULL;
                 CURLcode ca_info_res = curl_easy_getinfo(curl, CURLINFO_CAINFO, &ca_path);
+                // built-in default only: without one (Android) the handle's file is SSL_CERT_FILE
+                if(ca_info_res == CURLE_OK && !ca_path)
+                    ca_path = getenv("SSL_CERT_FILE");
                 FILE *ca_file = ca_path ? fopen(ca_path, "rb") : NULL;
                 if(ca_info_res == CURLE_OK && (!ca_path || ca_file))
                     aia_blob = chiaki_aia_blob_with_ca(ca_file, &aia_blob_len);
