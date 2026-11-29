@@ -194,6 +194,9 @@ jobs:
           set -o pipefail
           trap 'tail -n 25 $GITHUB_WORKSPACE/step.log | sed "s/^/::error::/"' ERR
           exec > >(tee $GITHUB_WORKSPACE/step.log) 2>&1
+          # No CA path baked in: the runner's /etc/ssl/certs does not exist on Android. curl
+          # falls back to OpenSSL's default, which reads SSL_CERT_FILE (the app writes the
+          # system certificates to a file and points it there).
           # only the Android OpenSSL may be found through pkg-config, never the runner's own
           # libraries (its libcrypto.pc pulls in jitterentropy, curl would pick up zstd)
           export PKG_CONFIG_LIBDIR=$GITHUB_WORKSPACE/ossl/lib/pkgconfig
@@ -206,7 +209,16 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH=$GITHUB_WORKSPACE/ossl \
             -DOPENSSL_ROOT_DIR=$GITHUB_WORKSPACE/ossl \
             -DOPENSSL_USE_STATIC_LIBS=ON \
-            -DCURL_USE_OPENSSL=ON             -DCURL_ZSTD=OFF             -DCURL_BROTLI=OFF             -DUSE_LIBIDN2=OFF             -DCURL_USE_LIBPSL=OFF             -DCURL_USE_LIBSSH2=OFF             -DUSE_NGHTTP2=OFF \
+            -DCURL_USE_OPENSSL=ON \
+            -DCURL_CA_BUNDLE=none \
+            -DCURL_CA_PATH=none \
+            -DCURL_CA_FALLBACK=ON \
+            -DCURL_ZSTD=OFF \
+            -DCURL_BROTLI=OFF \
+            -DUSE_LIBIDN2=OFF \
+            -DCURL_USE_LIBPSL=OFF \
+            -DCURL_USE_LIBSSH2=OFF \
+            -DUSE_NGHTTP2=OFF \
             -DCHIAKI_ENABLE_GUI=OFF \
             -DCHIAKI_ENABLE_CLI=OFF \
             -DCHIAKI_ENABLE_TESTS=OFF \

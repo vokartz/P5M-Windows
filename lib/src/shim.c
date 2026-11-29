@@ -568,10 +568,28 @@ PS5SHIM_API void ps5_session_stats(Ps5Session *s, Ps5Stats *out)
 		out->frames_lost_total = chiaki_video_receiver_get_frames_lost_total(sc->video_receiver);
 }
 
+#ifdef _MSC_VER
+#define PS5_THREAD_LOCAL __declspec(thread)
+#else
+#define PS5_THREAD_LOCAL _Thread_local
+#endif
+/* last engine error of ps5_psn_list_devices on this thread (curl / HTTP / JSON reason) */
+static PS5_THREAD_LOCAL char list_error[256];
+
+static void list_log_cb(ChiakiLogLevel level, const char *msg, void *user)
+{
+	(void)user;
+	if(level == CHIAKI_LOG_ERROR && msg)
+		snprintf(list_error, sizeof(list_error), "%s", msg);
+}
+
+PS5SHIM_API const char *ps5_psn_last_error(void) { return list_error; }
+
 PS5SHIM_API int32_t ps5_psn_list_devices(const char *psn_token, int32_t ps5, Ps5Device *out, int32_t max)
 {
 	ChiakiLog log;
-	chiaki_log_init(&log, CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING, NULL, NULL);
+	list_error[0] = 0;
+	chiaki_log_init(&log, CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING, list_log_cb, NULL);
 	ChiakiHolepunchDeviceInfo *devs = NULL;
 	size_t count = 0;
 	ChiakiErrorCode err = chiaki_holepunch_list_devices(psn_token,

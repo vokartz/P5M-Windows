@@ -124,6 +124,9 @@ typedef struct {
 	int32_t remoteplay_enabled;
 } Ps5Device;
 PS5SHIM_API int32_t ps5_psn_list_devices(const char *psn_token, int32_t ps5, Ps5Device *out, int32_t max);
+/* After ps5_psn_list_devices failed: the engine's reason (empty if none), valid until the
+ * next call on the same thread. */
+PS5SHIM_API const char *ps5_psn_last_error(void);
 
 #ifdef __cplusplus
 }
