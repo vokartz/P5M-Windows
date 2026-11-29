@@ -194,6 +194,10 @@ jobs:
           set -o pipefail
           trap 'tail -n 25 $GITHUB_WORKSPACE/step.log | sed "s/^/::error::/"' ERR
           exec > >(tee $GITHUB_WORKSPACE/step.log) 2>&1
+          # only the Android OpenSSL may be found through pkg-config, never the runner's own
+          # libraries (its libcrypto.pc pulls in jitterentropy, curl would pick up zstd)
+          export PKG_CONFIG_LIBDIR=$GITHUB_WORKSPACE/ossl/lib/pkgconfig
+          export PKG_CONFIG_PATH=
           cmake -S . -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=${{ matrix.abi }} \
@@ -202,7 +206,7 @@ jobs:
             -DCMAKE_FIND_ROOT_PATH=$GITHUB_WORKSPACE/ossl \
             -DOPENSSL_ROOT_DIR=$GITHUB_WORKSPACE/ossl \
             -DOPENSSL_USE_STATIC_LIBS=ON \
-            -DCURL_USE_OPENSSL=ON \
+            -DCURL_USE_OPENSSL=ON             -DCURL_ZSTD=OFF             -DCURL_BROTLI=OFF             -DUSE_LIBIDN2=OFF             -DCURL_USE_LIBPSL=OFF             -DCURL_USE_LIBSSH2=OFF             -DUSE_NGHTTP2=OFF \
             -DCHIAKI_ENABLE_GUI=OFF \
             -DCHIAKI_ENABLE_CLI=OFF \
             -DCHIAKI_ENABLE_TESTS=OFF \
