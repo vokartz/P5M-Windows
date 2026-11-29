@@ -113,7 +113,26 @@ set_source_files_properties(${CHIAKI_LIB_PROTO_SOURCE_FILES} ${CHIAKI_LIB_PROTO_
 include_directories("${CHIAKI_LIB_PROTO_INCLUDE_DIR}")
 
 if(CHIAKI_LIB_ENABLE_OPUS)
-	find_package(Opus REQUIRED)
+	if(CHIAKI_LIB_OPUS_EXTERNAL_PROJECT)
+		# ps5-rs Android: libopus from source, linked in statically
+		include(FetchContent)
+		set(OPUS_BUILD_SHARED_LIBRARY OFF CACHE BOOL "" FORCE)
+		set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+		set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+		set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+		set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+		FetchContent_Declare(opus
+			URL https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz
+			URL_HASH SHA256=65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1)
+		FetchContent_MakeAvailable(opus)
+		set_target_properties(opus PROPERTIES POSITION_INDEPENDENT_CODE ON)
+		# the engine includes <opus/opus.h>
+		file(COPY "${opus_SOURCE_DIR}/include/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/opus-include/opus")
+		set(Opus_INCLUDE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/opus-include")
+		set(Opus_LIBRARIES opus)
+	else()
+		find_package(Opus REQUIRED)
+	endif()
 	include_directories(${Opus_INCLUDE_DIRS})
 endif()
 
@@ -171,7 +190,7 @@ else()
 	target_link_libraries(chiaki-lib PkgConfig::MINIUPNPC)
 endif()
 
-if(NOT CHIAKI_IS_SWITCH AND NOT CHIAKI_ENABLE_ANDROID)
+if(NOT CHIAKI_IS_SWITCH AND NOT CHIAKI_ENABLE_ANDROID AND NOT ANDROID)
 	find_program(PKG_CONFIG_EXECUTABLE pkg-config)
 	if(PKG_CONFIG_EXECUTABLE)
 		pkg_search_module(LIBEVENT libevent QUIET IMPORTED_TARGET)
@@ -235,6 +254,11 @@ if(CHIAKI_BUILD_ENGINE_DLL)
 	target_link_libraries(chiaki-engine PRIVATE chiaki-lib)
 	if(WIN32)
 		target_link_libraries(chiaki-engine PRIVATE d3d11 dxguid)
+	endif()
+	if(ANDROID)
+		# libchiaki.so for the Android app; 16 KB pages for Android 15 devices
+		target_link_libraries(chiaki-engine PRIVATE log)
+		target_link_options(chiaki-engine PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")
 	endif()
 	# DLL is chiaki.dll; its import lib gets another name so it does not overwrite the static chiaki.lib
 	set_target_properties(chiaki-engine PROPERTIES OUTPUT_NAME chiaki ARCHIVE_OUTPUT_NAME chiaki-engine)

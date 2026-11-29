@@ -58,7 +58,10 @@ typedef void (*Ps5EventCb)(int32_t type, int32_t a, int32_t b, const char *msg, 
 /* ---- video ---- */
 /* PS5_PIX_D3D11_RGBA: data[0] = ID3D11Texture2D* (RGBA8, full range, owned by the session,
  * one of PS5_D3D11_RING), data[1] = its ID3D11Device*. Register it with WGL_NV_DX_interop2. */
-enum { PS5_PIX_YUV420P = 0, PS5_PIX_NV12 = 1, PS5_PIX_D3D11_RGBA = 2 };
+/* PS5_PIX_ENCODED (Android build, no FFmpeg): data[0] = one compressed access unit
+ * (H.264 / H.265 Annex B as the console sent it), linesize[0] = its size in bytes; width and
+ * height are the requested stream size. The caller decodes it (MediaCodec). */
+enum { PS5_PIX_YUV420P = 0, PS5_PIX_NV12 = 1, PS5_PIX_D3D11_RGBA = 2, PS5_PIX_ENCODED = 3 };
 #define PS5_D3D11_RING 4
 typedef struct {
 	int32_t width, height, format;

@@ -7,14 +7,22 @@
 #endif
 #include <chiaki/ps5shim.h>
 
+#include <chiaki/config.h>
 #include <chiaki/session.h>
-#include <chiaki/ffmpegdecoder.h>
 #include <chiaki/opusdecoder.h>
 #include <chiaki/remote/holepunch.h>
 #include <chiaki/time.h>
 
+/* Without FFmpeg (Android) the shim hands the compressed frames to the caller
+ * (PS5_PIX_ENCODED); the platform's own decoder does the rest. */
+#if CHIAKI_LIB_ENABLE_FFMPEG_DECODER
+#define PS5SHIM_FFMPEG 1
+#include <chiaki/ffmpegdecoder.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/frame.h>
+#else
+#define PS5SHIM_FFMPEG 0
+#endif
 
 #ifdef _WIN32
 #define COBJMACROS
@@ -29,10 +37,13 @@
 struct Ps5Session {
 	ChiakiLog log;
 	ChiakiSession session;
+#if PS5SHIM_FFMPEG
 	ChiakiFfmpegDecoder decoder;
+	AVFrame *sw_frame;           /* reused for hw -> RAM transfer */
+#endif
 	ChiakiOpusDecoder opus;
 	ChiakiHolepunchSession holepunch;
-	AVFrame *sw_frame;           /* reused for hw -> RAM transfer */
+	uint32_t width, height;      /* requested stream size (PS5_PIX_ENCODED) */
 	Ps5EventCb ev;
 	Ps5FrameCb frame;
 	Ps5AudioCb audio;
@@ -199,6 +210,7 @@ static ID3D11Texture2D *conv_run(ChiakiLog *log, D3dConv *c, AVFrame *f)
 }
 #endif
 
+#if PS5SHIM_FFMPEG
 static void frame_available_cb(ChiakiFfmpegDecoder *dec, void *user)
 {
 	Ps5Session *s = user;
@@ -279,6 +291,26 @@ static void frame_available_cb(ChiakiFfmpegDecoder *dec, void *user)
 		s->frame(&out, s->user);
 	av_frame_free(&f.frame);
 }
+#else
+/* Compressed frame straight from the engine's video receiver (its own thread). */
+static bool encoded_sample_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
+{
+	Ps5Session *s = user;
+	if(!s->frame)
+		return true;
+	Ps5Frame out = {0};
+	out.width = (int32_t)s->width;
+	out.height = (int32_t)s->height;
+	out.format = PS5_PIX_ENCODED;
+	out.data[0] = buf;
+	out.linesize[0] = (int32_t)buf_size;
+	out.frames_lost = frames_lost;
+	out.recovered = frame_recovered;
+	out.decoded_us = chiaki_time_now_monotonic_us();
+	s->frame(&out, s->user);
+	return true;
+}
+#endif
 
 /* ---- audio ---- */
 static void audio_settings_cb(uint32_t channels, uint32_t rate, void *user)
@@ -405,12 +437,17 @@ PS5SHIM_API Ps5Session *ps5_session_create(const Ps5ConnectInfo *info,
 	ci.packet_loss_max = info->packet_loss_max > 0 ? info->packet_loss_max : 0.05;
 	ci.enable_idr_on_fec_failure = true;
 	s->zero_copy = info->zero_copy != 0;
+	s->width = info->width;
+	s->height = info->height;
 
-	ChiakiErrorCode err = chiaki_ffmpeg_decoder_init(&s->decoder, &s->log, ci.video_profile.codec,
+	ChiakiErrorCode err;
+#if PS5SHIM_FFMPEG
+	err = chiaki_ffmpeg_decoder_init(&s->decoder, &s->log, ci.video_profile.codec,
 			info->fps, info->hw_decoder, NULL, frame_available_cb, s);
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto fail;
 	s->decoder_inited = 1;
+#endif
 
 	chiaki_opus_decoder_init(&s->opus, &s->log);
 	chiaki_opus_decoder_set_cb(&s->opus, audio_settings_cb, audio_frame_cb, s);
@@ -437,7 +474,11 @@ PS5SHIM_API Ps5Session *ps5_session_create(const Ps5ConnectInfo *info,
 	ChiakiAudioSink sink;
 	chiaki_opus_decoder_get_sink(&s->opus, &sink);
 	chiaki_session_set_audio_sink(&s->session, &sink);
+#if PS5SHIM_FFMPEG
 	chiaki_session_set_video_sample_cb(&s->session, chiaki_ffmpeg_decoder_video_sample_cb, &s->decoder);
+#else
+	chiaki_session_set_video_sample_cb(&s->session, encoded_sample_cb, s);
+#endif
 	chiaki_session_set_event_cb(&s->session, event_cb, s);
 	return s;
 
@@ -470,12 +511,14 @@ PS5SHIM_API void ps5_session_destroy(Ps5Session *s)
 		chiaki_holepunch_session_fini(s->holepunch);
 	if(s->opus_inited)
 		chiaki_opus_decoder_fini(&s->opus);
+#if PS5SHIM_FFMPEG
 	if(s->decoder_inited)
 		chiaki_ffmpeg_decoder_fini(&s->decoder);
+	av_frame_free(&s->sw_frame);
+#endif
 #ifdef _WIN32
 	conv_free(s->conv);
 #endif
-	av_frame_free(&s->sw_frame);
 	free(s);
 }
 
