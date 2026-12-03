@@ -81,7 +81,10 @@
 // Maximum WebSocket frame size currently supported by libcurl
 #define WEBSOCKET_MAX_FRAME_SIZE 64 * 1024
 #define SESSION_CREATION_TIMEOUT_SEC 30
-#define SESSION_START_TIMEOUT_SEC 30
+// P5M: an awake console answers the start in 5-7 s. A console in rest mode often misses the
+// first request entirely, and waiting the full 30 s for it delayed every such connection by
+// half a minute; after 12 s the caller tries again and the (now awake) console answers.
+#define SESSION_START_TIMEOUT_SEC 12
 #define SESSION_DELETION_TIMEOUT_SEC 3
 #define SELECT_CANDIDATE_TIMEOUT_SEC 0.5F
 #define SELECT_CANDIDATE_TRIES 20
@@ -841,6 +844,9 @@ CHIAKI_EXPORT Session* chiaki_holepunch_session_init(
 // networks have none, and waiting 7 s for that delayed every connection.
 #define UPNP_DISCOVER_TIMEOUT_MS 2500
 
+// P5M: a network without UPnP stays without it; later attempts in this process skip the search
+static volatile bool upnp_known_missing = false;
+
 static void *upnp_discover_thread_func(void *arg)
 {
     Session *session = (Session *)arg;
@@ -852,6 +858,7 @@ static void *upnp_discover_thread_func(void *arg)
     else
     {
         session->gw_status = GATEWAY_STATUS_NOT_FOUND;
+        upnp_known_missing = true;
         free(session->gw.data);
         session->gw.data = NULL;
         free(session->gw.urls);
@@ -867,6 +874,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_holepunch_upnp_discover(Session *session)
 {
     if(session->upnp_thread_created)
         return CHIAKI_ERR_SUCCESS;
+    if(upnp_known_missing)
+    {
+        chiaki_mutex_lock(&session->state_mutex);
+        session->gw_status = GATEWAY_STATUS_NOT_FOUND;
+        session->upnp_thread_running = false;
+        chiaki_mutex_unlock(&session->state_mutex);
+        CHIAKI_LOGI(session->log, "UPnP: none on this network (found earlier), skipping the search");
+        return CHIAKI_ERR_SUCCESS;
+    }
     session->gw.data = calloc(1, sizeof(struct IGDdatas));
     if(!session->gw.data)
     {
