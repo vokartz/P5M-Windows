@@ -53,6 +53,7 @@ struct Ps5Session {
 	uint32_t audio_channels;
 	int session_inited, decoder_inited, opus_inited;
 	int zero_copy;
+	int32_t haptic_l, haptic_r;  /* last rumble sent from the haptics stream */
 #ifdef _WIN32
 	struct D3dConv *conv;        /* zero-copy: NV12 slice -> RGBA ring on the GPU */
 #endif
@@ -63,6 +64,41 @@ static void log_cb(ChiakiLogLevel level, const char *msg, void *user)
 	Ps5Session *s = user;
 	if(s->ev)
 		s->ev(PS5_EV_LOG, (int32_t)level, 0, msg, s->user);
+}
+
+/* ---- haptics ----
+ * With enable_dualsense the console sends vibration as a haptics audio stream (16-bit stereo
+ * PCM at 3 kHz) instead of rumble events. Pads other than a wired DualSense cannot play that,
+ * so each frame's strength per channel becomes an ordinary rumble event (as chiaki-ng does). */
+static void haptics_frame_cb(uint8_t *buf, size_t size, void *user)
+{
+	Ps5Session *s = user;
+	if(!s->ev || !buf || size < 4)
+		return;
+	size_t n = size / 4;
+	int64_t sl = 0, sr = 0;
+	for(size_t i = 0; i < n; i++)
+	{
+		int16_t l = (int16_t)(buf[i * 4] | (buf[i * 4 + 1] << 8));
+		int16_t r = (int16_t)(buf[i * 4 + 2] | (buf[i * 4 + 3] << 8));
+		sl += l < 0 ? -(int32_t)l : l;
+		sr += r < 0 ? -(int32_t)r : r;
+	}
+	/* mean amplitude 0..32767 -> 0..255, boosted: haptic waves are rarely near full scale */
+	int32_t L = (int32_t)(sl / (int64_t)n * 255 * 3 / 32767);
+	int32_t R = (int32_t)(sr / (int64_t)n * 255 * 3 / 32767);
+	if(L > 255) L = 255;
+	if(R > 255) R = 255;
+	if(L < 8) L = 0;
+	if(R < 8) R = 0;
+	/* only on a real change: a stream of identical events would restart the motors */
+	if((L == 0) != (s->haptic_l == 0) || (R == 0) != (s->haptic_r == 0)
+		|| abs(L - s->haptic_l) > 24 || abs(R - s->haptic_r) > 24)
+	{
+		s->haptic_l = L;
+		s->haptic_r = R;
+		s->ev(PS5_EV_RUMBLE, L, R, NULL, s->user);
+	}
 }
 
 /* ---- video ---- */
@@ -476,6 +512,10 @@ PS5SHIM_API Ps5Session *ps5_session_create(const Ps5ConnectInfo *info,
 	ChiakiAudioSink sink;
 	chiaki_opus_decoder_get_sink(&s->opus, &sink);
 	chiaki_session_set_audio_sink(&s->session, &sink);
+	ChiakiAudioSink haptics = { 0 };
+	haptics.user = s;
+	haptics.frame_cb = haptics_frame_cb;
+	chiaki_session_set_haptics_sink(&s->session, &haptics);
 #if PS5SHIM_FFMPEG
 	chiaki_session_set_video_sample_cb(&s->session, chiaki_ffmpeg_decoder_video_sample_cb, &s->decoder);
 #else
