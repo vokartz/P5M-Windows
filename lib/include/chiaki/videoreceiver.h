@@ -36,6 +36,8 @@ typedef struct chiaki_video_receiver_t
 	int32_t reference_frames[16];
 	ChiakiBitstream bitstream;
 	ChiakiMutex waiting_for_idr_mutex;
+	uint64_t idr_wait_since_ms;   // P5M: when the wait for a key frame began
+	uint64_t idr_last_request_ms; // P5M: when the key frame was last asked for
 	bool waiting_for_idr;
 	ChiakiMutex frames_lost_mutex;
 } ChiakiVideoReceiver;

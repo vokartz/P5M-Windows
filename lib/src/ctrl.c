@@ -518,6 +518,8 @@ static void *ctrl_thread_func(void *user)
 			uint16_t remote_counter = 0;
 			uint16_t ack_counter = 0;
 			err = chiaki_rudp_recv_only(ctrl->session->rudp, sizeof(ctrl->rudp_recv_buf) - ctrl->recv_buf_size, &message);
+			if(err == CHIAKI_ERR_TIMEOUT)
+				continue; // P5M: only an ICMP report from the network, the socket is fine
 			if(err != CHIAKI_ERR_SUCCESS)
 			{
 				CHIAKI_LOGE(ctrl->session->log, "Failed to receive Rudp ctrl packet");

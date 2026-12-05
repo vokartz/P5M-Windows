@@ -16,6 +16,9 @@ extern "C" {
 
 #define CHIAKI_GKCRYPT_BLOCK_SIZE 0x10
 #define CHIAKI_GKCRYPT_KEY_BUF_BLOCKS_DEFAULT 0x40 // 256KB
+// P5M: the incoming stream's key buffer: 2 MB, so a burst after a network stall (25 Mbps
+// arriving at once) stays inside it instead of being decrypted on the receive thread
+#define CHIAKI_GKCRYPT_KEY_BUF_BLOCKS_REMOTE 0x200
 #define CHIAKI_GKCRYPT_GMAC_SIZE 4
 #define CHIAKI_GKCRYPT_GMAC_KEY_REFRESH_KEY_POS 45000
 #define CHIAKI_GKCRYPT_GMAC_KEY_REFRESH_IV_OFFSET 44910

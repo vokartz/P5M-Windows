@@ -30,6 +30,7 @@ typedef struct chiaki_takion_send_buffer_t
 	ChiakiMutex mutex;
 	ChiakiCond cond;
 	bool should_stop;
+	bool dead; // P5M: stopped; pushes are refused, the mutex stays valid until fini
 	ChiakiThread thread;
 } ChiakiTakionSendBuffer;
 
@@ -42,6 +43,8 @@ typedef struct chiaki_takion_send_buffer_t
  */
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_init(ChiakiTakionSendBuffer *send_buffer, ChiakiTakion *takion, size_t size);
 CHIAKI_EXPORT void chiaki_takion_send_buffer_fini(ChiakiTakionSendBuffer *send_buffer);
+/** P5M: stops resending and drops all packets; later pushes fail. fini still has to follow. */
+CHIAKI_EXPORT void chiaki_takion_send_buffer_stop(ChiakiTakionSendBuffer *send_buffer);
 
 /**
  * @param buf ownership of this is taken by the ChiakiTakionSendBuffer, which will free it automatically later!

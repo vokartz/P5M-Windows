@@ -117,6 +117,8 @@ CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receive
 	chiaki_bitstream_init(&video_receiver->bitstream, video_receiver->log, video_receiver->session->connect_info.video_profile.codec);
 	chiaki_mutex_init(&video_receiver->waiting_for_idr_mutex, false);
 	video_receiver->waiting_for_idr = false;
+	video_receiver->idr_wait_since_ms = 0;
+	video_receiver->idr_last_request_ms = 0;
 	chiaki_mutex_init(&video_receiver->frames_lost_mutex, false);
 }
 
@@ -132,6 +134,11 @@ CHIAKI_EXPORT void chiaki_video_receiver_fini(ChiakiVideoReceiver *video_receive
 CHIAKI_EXPORT void chiaki_video_receiver_set_waiting_for_idr(ChiakiVideoReceiver *video_receiver, bool waiting_for_idr)
 {
 	chiaki_mutex_lock(&video_receiver->waiting_for_idr_mutex);
+	if(waiting_for_idr && !video_receiver->waiting_for_idr)
+	{
+		video_receiver->idr_wait_since_ms = chiaki_time_now_monotonic_ms();
+		video_receiver->idr_last_request_ms = video_receiver->idr_wait_since_ms;
+	}
 	video_receiver->waiting_for_idr = waiting_for_idr;
 	chiaki_mutex_unlock(&video_receiver->waiting_for_idr_mutex);
 }
@@ -337,9 +344,26 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 			}
 			else
 			{
-				CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
-				video_receiver->frame_index_prev = video_receiver->frame_index_cur;
-				return CHIAKI_ERR_SUCCESS;
+				// P5M: the request or the key frame itself can be lost. Ask again every
+				// 500 ms; after 3 s show the picture anyway: smeared beats frozen.
+				const uint64_t now = chiaki_time_now_monotonic_ms();
+				if(now - video_receiver->idr_wait_since_ms > 3000)
+				{
+					CHIAKI_LOGW(video_receiver->log, "No IDR frame for 3 s, decoding P-frames again");
+					chiaki_video_receiver_set_waiting_for_idr(video_receiver, false);
+				}
+				else
+				{
+					if(now - video_receiver->idr_last_request_ms > 500)
+					{
+						video_receiver->idr_last_request_ms = now;
+						CHIAKI_LOGI(video_receiver->log, "Still no IDR frame, asking again");
+						stream_connection_send_idr_request(&video_receiver->session->stream_connection);
+					}
+					CHIAKI_LOGV(video_receiver->log, "Skipping P-frame %d while waiting for IDR", (int)video_receiver->frame_index_cur);
+					video_receiver->frame_index_prev = video_receiver->frame_index_cur;
+					return CHIAKI_ERR_SUCCESS;
+				}
 			}
 		}
 

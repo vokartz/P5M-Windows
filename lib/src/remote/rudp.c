@@ -54,6 +54,7 @@ CHIAKI_EXPORT RudpInstance *chiaki_rudp_init(chiaki_socket_t *sock, ChiakiLog *l
     }
     chiaki_rudp_reset_counter_header(rudp);
     rudp->sock = *sock;
+    chiaki_socket_udp_ignore_icmp(rudp->sock);
 	// The send buffer size MUST be consistent with the acked seqnums array size in rudp_handle_message_ack()
     err = chiaki_rudp_send_buffer_init(&rudp->send_buffer, rudp, log, RUDP_SEND_BUFFER_SIZE);
     if(err != CHIAKI_ERR_SUCCESS)
@@ -404,6 +405,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_select_recv(RudpInstance *rudp, size_t
 	}
 
 	CHIAKI_SSIZET_TYPE received_sz = recv(rudp->sock, (CHIAKI_SOCKET_BUF_TYPE) buf, buf_size, 0);
+	if(received_sz < 0 && chiaki_socket_udp_error_is_icmp())
+	{
+		// P5M: only a router's ICMP report; the socket still works
+		CHIAKI_LOGW(rudp->log, "Rudp recv: ICMP error report from the network, ignored");
+		return CHIAKI_ERR_TIMEOUT;
+	}
 	if(received_sz <= 8)
 	{
 		if(received_sz < 0)
@@ -424,6 +431,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_recv_only(RudpInstance *rudp, size_t b
 {
     uint8_t buf[buf_size];
 	CHIAKI_SSIZET_TYPE received_sz = recv(rudp->sock, (CHIAKI_SOCKET_BUF_TYPE) buf, buf_size, 0);
+	if(received_sz < 0 && chiaki_socket_udp_error_is_icmp())
+	{
+		// P5M: only a router's ICMP report; the socket still works
+		CHIAKI_LOGW(rudp->log, "Rudp recv: ICMP error report from the network, ignored");
+		return CHIAKI_ERR_TIMEOUT;
+	}
 	if(received_sz <= 8)
 	{
 		if(received_sz < 0)

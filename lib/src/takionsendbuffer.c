@@ -9,10 +9,13 @@
 #include <string.h>
 #include <assert.h>
 
+// P5M: the first resends come quickly, later ones back off (200, 250, ... up to 600 ms), so a
+// stall of the line is not answered with a flood of resends.
 #define TAKION_DATA_RESEND_TIMEOUT_MS 200
-#define TAKION_DATA_RESEND_WAKEUP_TIMEOUT_MS (TAKION_DATA_RESEND_TIMEOUT_MS/2)
+#define TAKION_DATA_RESEND_TIMEOUT_MAX_MS 600
+#define TAKION_DATA_RESEND_WAKEUP_TIMEOUT_MS (TAKION_DATA_RESEND_TIMEOUT_MS/4)
 #define TAKION_DATA_RESEND_TRIES_MAX 25
-#define TAKION_SEND_BUFFER_SIZE 16
+#define TAKION_SEND_BUFFER_SIZE 128
 
 #endif
 
@@ -41,6 +44,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_init(ChiakiTakionSendBuf
 	send_buffer->packets_count = 0;
 
 	send_buffer->should_stop = false;
+	send_buffer->dead = false;
 
 	ChiakiErrorCode err = chiaki_mutex_init(&send_buffer->mutex, false);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -66,16 +70,30 @@ error_packets:
 	return err;
 }
 
-CHIAKI_EXPORT void chiaki_takion_send_buffer_fini(ChiakiTakionSendBuffer *send_buffer)
+CHIAKI_EXPORT void chiaki_takion_send_buffer_stop(ChiakiTakionSendBuffer *send_buffer)
 {
+	chiaki_mutex_lock(&send_buffer->mutex);
+	if(send_buffer->dead)
+	{
+		chiaki_mutex_unlock(&send_buffer->mutex);
+		return;
+	}
 	send_buffer->should_stop = true;
-	ChiakiErrorCode err = chiaki_cond_signal(&send_buffer->cond);
-	assert(err == CHIAKI_ERR_SUCCESS);
-	err = chiaki_thread_join(&send_buffer->thread, NULL);
-	assert(err == CHIAKI_ERR_SUCCESS);
+	send_buffer->dead = true;
+	chiaki_cond_signal(&send_buffer->cond);
+	chiaki_mutex_unlock(&send_buffer->mutex);
+	chiaki_thread_join(&send_buffer->thread, NULL);
 
+	chiaki_mutex_lock(&send_buffer->mutex);
 	for(size_t i=0; i<send_buffer->packets_count; i++)
 		free(send_buffer->packets[i].buf);
+	send_buffer->packets_count = 0;
+	chiaki_mutex_unlock(&send_buffer->mutex);
+}
+
+CHIAKI_EXPORT void chiaki_takion_send_buffer_fini(ChiakiTakionSendBuffer *send_buffer)
+{
+	chiaki_takion_send_buffer_stop(send_buffer);
 
 	chiaki_cond_fini(&send_buffer->cond);
 	chiaki_mutex_fini(&send_buffer->mutex);
@@ -88,11 +106,20 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push(ChiakiTakionSendBuf
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 
+	if(send_buffer->dead)
+	{
+		err = CHIAKI_ERR_CANCELED;
+		goto beach;
+	}
+
 	if(send_buffer->packets_count >= send_buffer->packets_size)
 	{
-		CHIAKI_LOGE(send_buffer->log, "Takion Send Buffer overflow");
-		err = CHIAKI_ERR_OVERFLOW;
-		goto beach;
+		// P5M: full (a long stall). The oldest packet has been resent the longest and is the
+		// least useful; the new one (often a key frame request) must not be lost.
+		CHIAKI_LOGE(send_buffer->log, "Takion Send Buffer overflow, dropping the oldest packet %#llx", (unsigned long long)send_buffer->packets[0].seq_num);
+		free(send_buffer->packets[0].buf);
+		memmove(send_buffer->packets, send_buffer->packets + 1, (send_buffer->packets_count - 1) * sizeof(ChiakiTakionSendBufferPacket));
+		send_buffer->packets_count--;
 	}
 
 	for(size_t i=0; i<send_buffer->packets_count; i++)
@@ -239,21 +266,25 @@ static void takion_send_buffer_resend(ChiakiTakionSendBuffer *send_buffer)
 
 	uint64_t now = chiaki_time_now_monotonic_ms();
 
-	for(size_t i=0; i<send_buffer->packets_count; i++)
+	for(size_t i=0; i<send_buffer->packets_count; )
 	{
 		ChiakiTakionSendBufferPacket *packet = &send_buffer->packets[i];
-		if(now - packet->last_send_ms > TAKION_DATA_RESEND_TIMEOUT_MS)
+		uint64_t timeout = TAKION_DATA_RESEND_TIMEOUT_MS + 50 * packet->tries;
+		if(timeout > TAKION_DATA_RESEND_TIMEOUT_MAX_MS)
+			timeout = TAKION_DATA_RESEND_TIMEOUT_MAX_MS;
+		if(now - packet->last_send_ms > timeout)
 		{
 			if(packet->tries >= TAKION_DATA_RESEND_TRIES_MAX)
 			{
-				CHIAKI_LOGI(send_buffer->log, "Hit max retries of %d tries... giving up on packet with seqnum %#llx", TAKION_DATA_RESEND_TRIES_MAX, (unsigned long long)packet->seq_num);
-				ChiakiSeqNum32 ack_seq_nums[TAKION_SEND_BUFFER_SIZE];
-				size_t ack_seq_nums_count;
+				const ChiakiSeqNum32 seq = packet->seq_num;
+				CHIAKI_LOGI(send_buffer->log, "Hit max retries of %d tries... giving up on packet with seqnum %#llx", TAKION_DATA_RESEND_TRIES_MAX, (unsigned long long)seq);
+				// the ack removes it (and older ones): the array changes, so look again from the start
 				chiaki_mutex_unlock(&send_buffer->mutex);
-				chiaki_takion_send_buffer_ack(send_buffer, packet->seq_num, ack_seq_nums, &ack_seq_nums_count);
+				chiaki_takion_send_buffer_ack(send_buffer, seq, NULL, NULL);
 				chiaki_mutex_lock(&send_buffer->mutex);
-				if(i > 0)
-					i-= 1;
+				if(send_buffer->should_stop)
+					return;
+				i = 0;
 				continue;
 			}
 			CHIAKI_LOGI(send_buffer->log, "Takion Send Buffer re-sending packet with seqnum %#llx, tries: %llu", (unsigned long long)packet->seq_num, (unsigned long long)packet->tries);
@@ -261,6 +292,7 @@ static void takion_send_buffer_resend(ChiakiTakionSendBuffer *send_buffer)
 			chiaki_takion_send_raw(send_buffer->takion, packet->buf, packet->buf_size);
 			packet->tries++;
 		}
+		i++;
 	}
 }
 

@@ -36,6 +36,16 @@ typedef int chiaki_socket_t;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_socket_set_nonblock(chiaki_socket_t sock, bool nonblock);
 
+/**
+ * P5M: on Windows, an ICMP "port unreachable" or "TTL expired" from any router on the way
+ * makes the next recv() on a UDP socket fail with WSAECONNRESET / WSAENETRESET, although
+ * the socket is fine. This turns that off; elsewhere it does nothing.
+ */
+CHIAKI_EXPORT void chiaki_socket_udp_ignore_icmp(chiaki_socket_t sock);
+
+/** P5M: true when a failed recv() on a UDP socket was only such an ICMP report */
+CHIAKI_EXPORT bool chiaki_socket_udp_error_is_icmp(void);
+
 #ifdef __cplusplus
 }
 #endif

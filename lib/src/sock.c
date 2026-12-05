@@ -2,6 +2,7 @@
 
 #include <chiaki/sock.h>
 #include <fcntl.h>
+#include <errno.h>
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_socket_set_nonblock(chiaki_socket_t sock, bool nonblock)
 {
@@ -18,4 +19,32 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_socket_set_nonblock(chiaki_socket_t sock, b
 		return CHIAKI_ERR_UNKNOWN;
 #endif
 	return CHIAKI_ERR_SUCCESS;
+}
+
+CHIAKI_EXPORT void chiaki_socket_udp_ignore_icmp(chiaki_socket_t sock)
+{
+#ifdef _WIN32
+	if(CHIAKI_SOCKET_IS_INVALID(sock))
+		return;
+	// SIO_UDP_CONNRESET = _WSAIOW(IOC_VENDOR, 12), SIO_UDP_NETRESET = _WSAIOW(IOC_VENDOR, 15)
+	const DWORD ioctls[2] = { 0x9800000C, 0x9800000F };
+	for(int i = 0; i < 2; i++)
+	{
+		BOOL off = FALSE;
+		DWORD ret = 0;
+		WSAIoctl(sock, ioctls[i], &off, sizeof(off), NULL, 0, &ret, NULL, NULL);
+	}
+#else
+	(void)sock;
+#endif
+}
+
+CHIAKI_EXPORT bool chiaki_socket_udp_error_is_icmp(void)
+{
+#ifdef _WIN32
+	int e = WSAGetLastError();
+	return e == WSAECONNRESET || e == WSAENETRESET;
+#else
+	return errno == ECONNREFUSED;
+#endif
 }

@@ -160,6 +160,7 @@ typedef struct chiaki_takion_t
 	ChiakiReorderQueue data_queue;
 	ChiakiReorderQueue video_queue;
 	bool video_queue_initialized;
+	bool send_buffer_initialized; // P5M: finished in chiaki_takion_close, after the thread
 	int64_t video_queue_head_wait_start_us;
 	uint64_t video_queue_head_wait_seq_num;
 	// How long to wait for a missing AV packet before going on without it.

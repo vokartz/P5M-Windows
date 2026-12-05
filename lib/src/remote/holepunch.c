@@ -2706,6 +2706,7 @@ CHIAKI_EXPORT ChiakiErrorCode holepunch_session_create_offer(Session *session)
     }
     // Create socket with available local port for connection
     session->ipv4_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    chiaki_socket_udp_ignore_icmp(session->ipv4_sock);
     if (CHIAKI_SOCKET_IS_INVALID(session->ipv4_sock))
     {
         CHIAKI_LOGE(session->log, "holepunch_session_create_offer: Creating ipv4 socket failed");
@@ -2760,6 +2761,7 @@ CHIAKI_EXPORT ChiakiErrorCode holepunch_session_create_offer(Session *session)
 #ifndef __SWITCH__
     // Switch doesn't support IPv6 - skip IPv6 socket creation
     session->ipv6_sock = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+    chiaki_socket_udp_ignore_icmp(session->ipv6_sock);
     if (CHIAKI_SOCKET_IS_INVALID(session->ipv6_sock))
     {
         CHIAKI_LOGE(session->log, "holepunch_session_create_offer: Creating ipv6 socket failed with error " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
@@ -4187,6 +4189,7 @@ static ChiakiErrorCode check_candidates(
         for (int i=0; i < socks_to_open; i++)
         {
             socks[i] = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            chiaki_socket_udp_ignore_icmp(socks[i]);
             if (CHIAKI_SOCKET_IS_INVALID(socks[i]))
             {
                 CHIAKI_LOGE(session->log, "check_candidates: Creating ipv4 socket %d failed, stopping (opened %d sockets)", i, socks_count);

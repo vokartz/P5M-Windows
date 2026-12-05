@@ -753,6 +753,17 @@ static void stream_connection_takion_cb(ChiakiTakionEvent *event, void *user)
 				stream_connection->state_failed = event->type == CHIAKI_TAKION_EVENT_TYPE_DISCONNECT;
 				chiaki_cond_signal(&stream_connection->state_cond);
 			}
+			else if(event->type == CHIAKI_TAKION_EVENT_TYPE_DISCONNECT && !stream_connection->should_stop)
+			{
+				// P5M: the takion ended while streaming: its socket is gone, nothing can be
+				// sent any more. End the stream now instead of sending into it until the
+				// console times out.
+				CHIAKI_LOGE(stream_connection->log, "StreamConnection: takion ended while streaming");
+				stream_connection->remote_disconnected = true;
+				free(stream_connection->remote_disconnect_reason);
+				stream_connection->remote_disconnect_reason = strdup("Ağ bağlantısı koptu");
+				chiaki_cond_signal(&stream_connection->state_cond);
+			}
 			chiaki_mutex_unlock(&stream_connection->state_mutex);
 			break;
 		case CHIAKI_TAKION_EVENT_TYPE_DATA:
@@ -1157,7 +1168,7 @@ static ChiakiErrorCode stream_connection_init_crypt(ChiakiStreamConnection *stre
 		CHIAKI_LOGE(stream_connection->log, "StreamConnection failed to initialize local GKCrypt with index 2");
 		return CHIAKI_ERR_UNKNOWN;
 	}
-	stream_connection->gkcrypt_remote = chiaki_gkcrypt_new_secret(stream_connection->log, CHIAKI_GKCRYPT_KEY_BUF_BLOCKS_DEFAULT, 3, session->handshake_key, stream_connection->ecdh_secret, stream_connection->ecdh_secret_size);
+	stream_connection->gkcrypt_remote = chiaki_gkcrypt_new_secret(stream_connection->log, CHIAKI_GKCRYPT_KEY_BUF_BLOCKS_REMOTE, 3, session->handshake_key, stream_connection->ecdh_secret, stream_connection->ecdh_secret_size);
 	if(!stream_connection->gkcrypt_remote)
 	{
 		CHIAKI_LOGE(stream_connection->log, "StreamConnection failed to initialize remote GKCrypt with index 3");

@@ -46,7 +46,7 @@
 #define TAKION_REORDER_QUEUE_SIZE_EXP 4 // => 16 entries
 #define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 7 // => 128 entries (room for the longer wait over the internet)
 #define TAKION_AV_REORDER_TIMEOUT_US 16000 // ~1 frame at 60fps
-#define TAKION_SEND_BUFFER_SIZE 16
+#define TAKION_SEND_BUFFER_SIZE 128
 
 #define TAKION_POSTPONE_PACKETS_SIZE 32
 
@@ -244,6 +244,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 
 	takion->log = info->log;
 	takion->close_socket = info->close_socket;
+	takion->send_buffer_initialized = false;
 #ifdef _WIN32
 	takion->p5m_qos_flow = 0;
 #endif
@@ -319,6 +320,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 	if(sock)
 	{
 		takion->sock = *sock;
+		chiaki_socket_udp_ignore_icmp(takion->sock);
 		err = takion_read_extra_sock_messages(takion);
 		if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT)
 		{
@@ -413,6 +415,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
 			ret = CHIAKI_ERR_NETWORK;
 			goto error_pipe;
 		}
+		chiaki_socket_udp_ignore_icmp(takion->sock);
 		const int rcvbuf_val = takion->a_rwnd;
 		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
 		if(r < 0)
@@ -668,6 +671,11 @@ CHIAKI_EXPORT void chiaki_takion_close(ChiakiTakion *takion)
 {
 	chiaki_stop_pipe_stop(&takion->stop_pipe);
 	chiaki_thread_join(&takion->thread, NULL);
+	if(takion->send_buffer_initialized)
+	{
+		chiaki_takion_send_buffer_fini(&takion->send_buffer);
+		takion->send_buffer_initialized = false;
+	}
 	chiaki_stop_pipe_fini(&takion->stop_pipe);
 	chiaki_mutex_fini(&takion->seq_num_local_mutex);
 	chiaki_mutex_fini(&takion->gkcrypt_local_mutex);
@@ -701,6 +709,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_crypt_advance_key_pos(ChiakiTakion *
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_raw(ChiakiTakion *takion, const uint8_t *buf, size_t buf_size)
 {
+	if(CHIAKI_SOCKET_IS_INVALID(takion->sock))
+		return CHIAKI_ERR_DISCONNECTED;
 	int r = send(takion->sock, buf, buf_size, 0);
 	if(r < 0)
 	{
@@ -948,7 +958,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data(ChiakiTakion *taki
 		return err;
 	}
 
-	chiaki_takion_send_buffer_push(&takion->send_buffer, seq_num_val, packet_buf, packet_size);
+	// P5M: a refused push means the packet will never be resent: tell the caller
+	err = chiaki_takion_send_buffer_push(&takion->send_buffer, seq_num_val, packet_buf, packet_size);
 
 	if(seq_num)
 		*seq_num = seq_num_val;
@@ -996,7 +1007,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_message_data_cont(ChiakiTakion 
 		return err;
 	}
 
-	chiaki_takion_send_buffer_push(&takion->send_buffer, seq_num_val, packet_buf, packet_size);
+	// P5M: a refused push means the packet will never be resent: tell the caller
+	err = chiaki_takion_send_buffer_push(&takion->send_buffer, seq_num_val, packet_buf, packet_size);
 
 	if(seq_num)
 		*seq_num = seq_num_val;
@@ -1617,6 +1629,7 @@ static void *takion_thread_func(void *user)
 	// The send buffer size MUST be consistent with the acked seqnums array size in takion_handle_packet_message_data_ack()
 	if(chiaki_takion_send_buffer_init(&takion->send_buffer, takion, TAKION_SEND_BUFFER_SIZE) != CHIAKI_ERR_SUCCESS)
 		goto error_reoder_queue;
+	takion->send_buffer_initialized = true;
 
 
 	if(takion->cb)
@@ -1700,7 +1713,8 @@ static void *takion_thread_func(void *user)
 		takion_handle_packet(takion, resized_buf, received_size);
 	}
 
-	chiaki_takion_send_buffer_fini(&takion->send_buffer);
+	// P5M: only stopped here; other threads may still push until chiaki_takion_close
+	chiaki_takion_send_buffer_stop(&takion->send_buffer);
 
 	if(takion->video_queue_initialized)
 	{
@@ -1899,6 +1913,16 @@ static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *b
 #endif
 	if(received_sz <= 0)
 	{
+#ifdef _WIN32
+		// P5M: Windows turns an ICMP "port unreachable" (a router or NAT hiccup on the way)
+		// into WSAECONNRESET / WSAENETRESET on a UDP socket. The socket is still fine:
+		// ending the takion here used to close it and kill the whole stream.
+		if(received_sz < 0 && chiaki_socket_udp_error_is_icmp())
+		{
+			CHIAKI_LOGW(takion->log, "Takion recv: ICMP error report from the network, ignored");
+			return CHIAKI_ERR_TIMEOUT;
+		}
+#endif
 		if(received_sz < 0)
 			CHIAKI_LOGE(takion->log, "Takion recv failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
 		else
