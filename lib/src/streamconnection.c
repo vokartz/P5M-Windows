@@ -240,6 +240,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->state_failed = false;
 	stream_connection->should_stop = false;
 	stream_connection->remote_disconnected = false;
+	stream_connection->p5m_low_since_ms = 0;
+	stream_connection->p5m_loss_at_ms = 0;
+	stream_connection->p5m_nudge_at_ms = 0;
+	stream_connection->p5m_nudge_step = 0;
+	stream_connection->p5m_nudge_target = 0;
 	stream_connection->remote_disconnect_reason = NULL;
 
 	return CHIAKI_ERR_SUCCESS;
@@ -1099,6 +1104,53 @@ static bool p5m_decode_audio_channel(pb_istream_t *stream, const pb_field_t *fie
 	return true;
 }
 
+/**
+ * P5M: after a loss the console lowers its target and, once the line is clean again, often
+ * never raises it (seen: 24 -> 5.3 Mbps, then minutes with no loss and no climb). While the
+ * target is under 70 % of what was asked, the line has been clean for 20 s and the console
+ * keeps the low target, try the protocol's bitrate debug message, one form at a time 15 s
+ * apart, and log what the target did after each. Which form (if any) the console follows is
+ * not known yet; the log tells.
+ */
+static void p5m_bitrate_nudge(ChiakiStreamConnection *sc, int32_t target, long long loss)
+{
+	const uint64_t now = chiaki_time_now_monotonic_ms();
+	const int64_t asked = (int64_t)sc->session->connect_info.video_profile.bitrate * 1000;
+	if(loss > 0)
+		sc->p5m_loss_at_ms = now;
+	if(asked <= 0 || target <= 0 || target >= asked * 7 / 10)
+	{
+		if(sc->p5m_nudge_step > 0)
+			CHIAKI_LOGI(sc->log, "[bitrate-nudge] target back to %d after step %d", (int)target, sc->p5m_nudge_step);
+		sc->p5m_low_since_ms = 0;
+		sc->p5m_nudge_step = 0;
+		return;
+	}
+	if(!sc->p5m_low_since_ms)
+		sc->p5m_low_since_ms = now;
+	if(sc->p5m_nudge_step > 0 && sc->p5m_nudge_target != target)
+	{
+		CHIAKI_LOGI(sc->log, "[bitrate-nudge] after step %d the target moved %d -> %d", sc->p5m_nudge_step, (int)sc->p5m_nudge_target, (int)target);
+		sc->p5m_nudge_target = target;
+	}
+	if(now - sc->p5m_low_since_ms < 20000 || (sc->p5m_loss_at_ms && now - sc->p5m_loss_at_ms < 20000))
+		return;
+	if(sc->p5m_nudge_step >= 3 || (sc->p5m_nudge_at_ms && now - sc->p5m_nudge_at_ms < 15000))
+		return;
+	sc->p5m_nudge_step++;
+	sc->p5m_nudge_at_ms = now;
+	sc->p5m_nudge_target = target;
+	CHIAKI_LOGI(sc->log, "[bitrate-nudge] step %d: target %d of %lld asked, line clean for %llu s",
+			sc->p5m_nudge_step, (int)target, (long long)asked,
+			(unsigned long long)((now - (sc->p5m_loss_at_ms ? sc->p5m_loss_at_ms : sc->p5m_low_since_ms)) / 1000));
+	switch(sc->p5m_nudge_step)
+	{
+		case 1: stream_connection_send_debug_bitrate(sc, true, false, 0.0f); break;          // toggle
+		case 2: stream_connection_send_debug_bitrate(sc, false, true, (float)(asked - target) / 1e6f); break; // + the missing Mbps
+		default: stream_connection_send_debug_bitrate(sc, false, true, (float)asked / (float)target); break;   // x the missing factor
+	}
+}
+
 static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_connection, uint8_t *buf, size_t buf_size)
 {
 	tkproto_TakionMessage msg;
@@ -1137,6 +1189,7 @@ static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_co
 		stream_connection->quality_target_bitrate = q.target_bitrate;
 		stream_connection->quality_rtt_ms = q.rtt;
 		p5m_bitrate_janela(stream_connection, q.target_bitrate, q.rtt, q.loss);
+		p5m_bitrate_nudge(stream_connection, q.target_bitrate, q.loss);
 		chiaki_stream_stats_reset(&stream_connection->video_receiver->frame_processor.stream_stats);
 		break;
 	}

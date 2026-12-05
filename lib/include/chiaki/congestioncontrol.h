@@ -19,6 +19,7 @@ typedef struct chiaki_congestion_control_t
 	ChiakiBoolPredCond stop_cond;
 	double packet_loss;
 	double packet_loss_max;
+	uint64_t heavy_since_ms; // P5M: loss over the clamp without a break since (0 = not now)
 	uint64_t total_received, total_lost; // P5M: whole session, for learning
 	// How often the report (received / lost packet counts) goes to the
 	// console, in ms. Set when the console's stream info arrives.

@@ -93,6 +93,12 @@ typedef struct chiaki_stream_connection_t
 	// the bitrate its encoder aims for, in bit/s, and the round trip in ms.
 	int32_t quality_target_bitrate;
 	double quality_rtt_ms;
+	// P5M: the console's target stuck low after a loss (see p5m_bitrate_nudge)
+	uint64_t p5m_low_since_ms;
+	uint64_t p5m_loss_at_ms;
+	uint64_t p5m_nudge_at_ms;
+	int p5m_nudge_step;
+	int32_t p5m_nudge_target;
 } ChiakiStreamConnection;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnection *stream_connection, ChiakiSession *session, double packet_loss_max);

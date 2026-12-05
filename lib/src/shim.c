@@ -54,6 +54,10 @@ struct Ps5Session {
 	int session_inited, decoder_inited, opus_inited;
 	int zero_copy;
 	int32_t haptic_l, haptic_r;  /* last rumble sent from the haptics stream */
+	/* haptics numbers for the 10 s log line */
+	uint64_t hap_t0_ms;
+	uint32_t hap_frames, hap_loud, hap_events;
+	int32_t hap_peak, hap_mean_max;
 #ifdef _WIN32
 	struct D3dConv *conv;        /* zero-copy: NV12 slice -> RGBA ring on the GPU */
 #endif
@@ -77,27 +81,58 @@ static void haptics_frame_cb(uint8_t *buf, size_t size, void *user)
 		return;
 	size_t n = size / 4;
 	int64_t sl = 0, sr = 0;
+	int32_t pl = 0, pr = 0;
 	for(size_t i = 0; i < n; i++)
 	{
 		int16_t l = (int16_t)(buf[i * 4] | (buf[i * 4 + 1] << 8));
 		int16_t r = (int16_t)(buf[i * 4 + 2] | (buf[i * 4 + 3] << 8));
-		sl += l < 0 ? -(int32_t)l : l;
-		sr += r < 0 ? -(int32_t)r : r;
+		int32_t al = l < 0 ? -(int32_t)l : l;
+		int32_t ar = r < 0 ? -(int32_t)r : r;
+		sl += al; sr += ar;
+		if(al > pl) pl = al;
+		if(ar > pr) pr = ar;
 	}
-	/* mean amplitude 0..32767 -> 0..255, boosted: haptic waves are rarely near full scale */
-	int32_t L = (int32_t)(sl / (int64_t)n * 255 * 3 / 32767);
-	int32_t R = (int32_t)(sr / (int64_t)n * 255 * 3 / 32767);
+	int32_t ml = (int32_t)(sl / (int64_t)n), mr = (int32_t)(sr / (int64_t)n);
+	/* P5M: haptic waves are short and far from full scale; the mean alone (x3, cut under 8)
+	 * left most of them at 0 and the pad never moved. Take the stronger of mean x6 and the
+	 * peak, cut only under 3 of 255. */
+	int32_t vl = ml * 6 > pl ? ml * 6 : pl;
+	int32_t vr = mr * 6 > pr ? mr * 6 : pr;
+	int32_t L = (int32_t)((int64_t)vl * 255 / 32767);
+	int32_t R = (int32_t)((int64_t)vr * 255 / 32767);
 	if(L > 255) L = 255;
 	if(R > 255) R = 255;
-	if(L < 8) L = 0;
-	if(R < 8) R = 0;
+	if(L < 3) L = 0;
+	if(R < 3) R = 0;
+
+	const uint64_t now = chiaki_time_now_monotonic_ms();
+	if(!s->hap_t0_ms)
+		s->hap_t0_ms = now;
+	s->hap_frames++;
+	if(L || R)
+		s->hap_loud++;
+	if(pl > s->hap_peak) s->hap_peak = pl;
+	if(pr > s->hap_peak) s->hap_peak = pr;
+	if(ml > s->hap_mean_max) s->hap_mean_max = ml;
+	if(mr > s->hap_mean_max) s->hap_mean_max = mr;
+
 	/* only on a real change: a stream of identical events would restart the motors */
 	if((L == 0) != (s->haptic_l == 0) || (R == 0) != (s->haptic_r == 0)
-		|| abs(L - s->haptic_l) > 24 || abs(R - s->haptic_r) > 24)
+		|| abs(L - s->haptic_l) > 16 || abs(R - s->haptic_r) > 16)
 	{
 		s->haptic_l = L;
 		s->haptic_r = R;
+		s->hap_events++;
 		s->ev(PS5_EV_RUMBLE, L, R, NULL, s->user);
+	}
+
+	if(now - s->hap_t0_ms >= 10000)
+	{
+		CHIAKI_LOGI(&s->log, "[haptics] 10s: %u frames (%zu bytes each), %u strong enough to feel, peak %d, mean max %d (of 32767), %u rumble events sent",
+			s->hap_frames, size, s->hap_loud, (int)s->hap_peak, (int)s->hap_mean_max, s->hap_events);
+		s->hap_t0_ms = now;
+		s->hap_frames = s->hap_loud = s->hap_events = 0;
+		s->hap_peak = s->hap_mean_max = 0;
 	}
 }
 
