@@ -2147,9 +2147,15 @@ static void takion_handle_packet_message_data(ChiakiTakion *takion, uint8_t *pac
 
 static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t flags, uint8_t *buf, size_t buf_size)
 {
-	if(buf_size != 0xc)
+	// SCTP-style ack: cumulative seq num, a_rwnd, gap ack block count, duplicate count, then
+	// 4 bytes per gap block (packets received past a hole) and 4 per duplicate. After a loss
+	// the console sends gap blocks; such an ack used to be thrown away whole, so even the
+	// cumulative part was lost and everything we had sent stayed in the send buffer, re-sent
+	// over and over on a line that was already struggling. The cumulative part is used now;
+	// packets past the hole are simply re-sent until the cumulative ack covers them.
+	if(buf_size < 0xc)
 	{
-		CHIAKI_LOGE(takion->log, "Takion received data ack with size %zx != %#x", buf_size, 0xc);
+		CHIAKI_LOGE(takion->log, "Takion received data ack with size %zx < %#x", buf_size, 0xc);
 		return;
 	}
 
@@ -2158,14 +2164,16 @@ static void takion_handle_packet_message_data_ack(ChiakiTakion *takion, uint8_t 
 	uint16_t gap_ack_blocks_count = ntohs(*((chiaki_unaligned_uint16_t *)(buf + 8)));
 	uint16_t dup_tsns_count = ntohs(*((chiaki_unaligned_uint16_t *)(buf + 0xa)));
 
-	if(buf_size != gap_ack_blocks_count * 4 + 0xc)
+	if(buf_size != (size_t)gap_ack_blocks_count * 4 + (size_t)dup_tsns_count * 4 + 0xc)
 	{
-		CHIAKI_LOGW(takion->log, "Takion received data ack with invalid gap_ack_blocks_count");
+		CHIAKI_LOGW(takion->log, "Takion received data ack of %zx bytes with %u gap blocks and %u duplicates, ignoring it",
+				buf_size, (unsigned)gap_ack_blocks_count, (unsigned)dup_tsns_count);
 		return;
 	}
 
-	if(dup_tsns_count != 0)
-		CHIAKI_LOGW(takion->log, "Takion received data ack with nonzero dup_tsns_count %#x", dup_tsns_count);
+	if(gap_ack_blocks_count != 0 || dup_tsns_count != 0)
+		CHIAKI_LOGV(takion->log, "Takion received data ack with %u gap blocks, %u duplicates",
+				(unsigned)gap_ack_blocks_count, (unsigned)dup_tsns_count);
 
 	CHIAKI_LOGV(takion->log, "Takion received data ack with cumulative_seq_num = %#x, a_rwnd = %#x, gap_ack_blocks_count = %#x, dup_tsns_count = %#x",
 			cumulative_seq_num, a_rwnd, gap_ack_blocks_count, dup_tsns_count);
