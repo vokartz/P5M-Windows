@@ -58,6 +58,10 @@ typedef struct chiaki_ctrl_t
 	uint64_t crypt_counter_local;
 	uint64_t crypt_counter_remote;
 	uint32_t keyboard_text_counter;
+	/* P5M: the last Ctrl messages with a payload that came over Rudp (see ctrl_rudp_take) */
+	uint64_t rudp_seen[8];
+	unsigned int rudp_seen_at;
+	unsigned int rudp_odd_logged;
 } ChiakiCtrl;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_init(ChiakiCtrl *ctrl, struct chiaki_session_t *session);

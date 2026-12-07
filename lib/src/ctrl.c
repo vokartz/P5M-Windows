@@ -113,6 +113,75 @@ int rudp_packet_type_data_offset(uint8_t subtype)
 	}
 }
 
+/**
+ * P5M: takes the Ctrl messages out of the data of one Rudp message. `offset` is where they
+ * begin; the first two bytes of the data are the console's Rudp counter.
+ *
+ * Three things were wrong with the lines this replaces:
+ * - The console sends a message again when our ack for it got lost. The repeat was taken as a
+ *   new message. With a payload that moved the decryption counter one too far, and every
+ *   payload after it came out as noise. A repeat has the same counter and the same bytes.
+ * - Only data holding exactly one Ctrl message was taken; anything else was acked and dropped
+ *   without a word. Several messages back to back are taken now, and what still does not
+ *   fit is written to the log.
+ * - Nothing checked that the message fits into what is left of the receive buffer.
+ */
+static void ctrl_rudp_take(ChiakiCtrl *ctrl, const uint8_t *all, size_t all_size, size_t offset)
+{
+	if(all_size < offset + 8)
+		return;
+	const uint8_t *data = all + offset;
+	size_t size = all_size - offset;
+	size_t pos = 0;
+	bool payload = false;
+	while(pos + 8 <= size)
+	{
+		uint32_t psize;
+		memcpy(&psize, data + pos, sizeof(psize));
+		psize = ntohl(psize);
+		if(psize > size - pos - 8)
+			break;
+		if(psize)
+			payload = true;
+		pos += 8 + (size_t)psize;
+	}
+	if(pos != size)
+	{
+		if(ctrl->rudp_odd_logged < 20)
+		{
+			ctrl->rudp_odd_logged++;
+			CHIAKI_LOGI(ctrl->session->log, "P5M: Rudp data that is not a whole Ctrl message was left out (%zu bytes after offset %zu):", size, offset);
+			chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_INFO, all, all_size > 64 ? 64 : all_size);
+		}
+		return;
+	}
+	if(payload)
+	{
+		uint64_t h = 1469598103934665603ull; // FNV-1a over the counter and the Ctrl bytes
+		for(size_t i = 0; i < 2; i++)
+			h = (h ^ all[i]) * 1099511628211ull;
+		for(size_t i = 0; i < size; i++)
+			h = (h ^ data[i]) * 1099511628211ull;
+		h |= 1;
+		for(size_t i = 0; i < sizeof(ctrl->rudp_seen) / sizeof(ctrl->rudp_seen[0]); i++)
+		{
+			if(ctrl->rudp_seen[i] == h)
+			{
+				CHIAKI_LOGW(ctrl->session->log, "P5M: the console sent a Ctrl message a second time (our ack was lost); the repeat is left out");
+				return;
+			}
+		}
+		ctrl->rudp_seen[ctrl->rudp_seen_at++ % (sizeof(ctrl->rudp_seen) / sizeof(ctrl->rudp_seen[0]))] = h;
+	}
+	if(size > sizeof(ctrl->recv_buf) - ctrl->recv_buf_size)
+	{
+		CHIAKI_LOGW(ctrl->session->log, "P5M: a Ctrl message of %zu bytes does not fit the receive buffer and was left out", size);
+		return;
+	}
+	memcpy(ctrl->recv_buf + ctrl->recv_buf_size, data, size);
+	ctrl->recv_buf_size += size;
+}
+
 void chiaki_session_send_event(ChiakiSession *session, ChiakiEvent *event);
 
 static void *ctrl_thread_func(void *user);
@@ -546,17 +615,7 @@ static void *ctrl_thread_func(void *user)
 						chiaki_rudp_ack_packet(ctrl->session->rudp, ack_counter);
 					case 0x02:
 						chiaki_rudp_send_ack_message(ctrl->session->rudp, remote_counter);
-						int offset = rudp_packet_type_data_offset(message.subtype);
-						// ctrl message header is 8 bytes
-						if((message.data_size - offset) < 8)
-							break;
-						// check if message is ctrl message by making sure the payload size (size of message - 8 byte header is correct)
-						uint32_t ctrl_payload_size = ntohl(*(uint32_t*)(message.data + offset));
-						if((message.data_size - offset - 8) == ctrl_payload_size)
-						{
-							memcpy(ctrl->recv_buf + ctrl->recv_buf_size, message.data + offset, message.data_size - offset);
-							ctrl->recv_buf_size += message.data_size - offset;
-						}
+						ctrl_rudp_take(ctrl, message.data, message.data_size, (size_t)rudp_packet_type_data_offset(message.subtype));
 						break;
 					case 0x24:
 						ack_counter = ntohs(*((chiaki_unaligned_uint16_t *)(message.data + 2)));
@@ -574,17 +633,7 @@ static void *ctrl_thread_func(void *user)
 						CHIAKI_LOGI(ctrl->session->log, "Received message of unknown type: 0x%04x", message.type);
 						chiaki_rudp_ack_packet(ctrl->session->rudp, ack_counter);
 						chiaki_rudp_send_ack_message(ctrl->session->rudp, remote_counter);
-						// we already checked before if data size was at least 4
-						int offset2 = 4;
-						// ctrl message header is 8 bytes
-						if((message.data_size - offset2) < 8)
-							break;
-						uint32_t ctrl_payload_size2 = ntohl(*(uint32_t*)(message.data + offset2));
-						if((message.data_size - offset2 - 8) == ctrl_payload_size2)
-						{
-							memcpy(ctrl->recv_buf + ctrl->recv_buf_size, message.data + offset2, message.data_size - offset2);
-							ctrl->recv_buf_size += message.data_size - offset2;
-						}
+						ctrl_rudp_take(ctrl, message.data, message.data_size, 4);
 						break;
 				}
 				if(message.subMessage)
@@ -801,6 +850,11 @@ CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *c
 
 static void ctrl_message_received(ChiakiCtrl *ctrl, uint16_t msg_type, uint8_t *payload, size_t payload_size)
 {
+	// P5M: kept as it came, for a message of a type nobody knows (see the default case below)
+	uint8_t raw[32];
+	size_t raw_size = payload_size < sizeof(raw) ? payload_size : sizeof(raw);
+	if(raw_size)
+		memcpy(raw, payload, raw_size);
 	if(payload_size > 0)
 	{
 		ChiakiErrorCode err = chiaki_rpcrypt_decrypt(&ctrl->session->rpcrypt, ctrl->crypt_counter_remote++, payload, payload, payload_size);
@@ -853,6 +907,12 @@ static void ctrl_message_received(ChiakiCtrl *ctrl, uint16_t msg_type, uint8_t *
 			// console ended the session, and without the type it could not be told what it was
 			CHIAKI_LOGW(ctrl->session->log, "Received Ctrl Message with unknown type %#x, %zu bytes:", (unsigned)msg_type, (size_t)payload_size);
 			chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_WARNING, payload, payload_size);
+			if(raw_size)
+			{
+				// both forms: one of them reads as something if the console did not encrypt it
+				CHIAKI_LOGI(ctrl->session->log, "the same before decryption (counter %llu):", (unsigned long long)(ctrl->crypt_counter_remote - 1));
+				chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_INFO, raw, raw_size);
+			}
 			break;
 	}
 }
@@ -1169,6 +1229,9 @@ static ChiakiErrorCode ctrl_connect(ChiakiCtrl *ctrl)
 {
 	ctrl->crypt_counter_local = 0;
 	ctrl->crypt_counter_remote = 0;
+	memset(ctrl->rudp_seen, 0, sizeof(ctrl->rudp_seen));
+	ctrl->rudp_seen_at = 0;
+	ctrl->rudp_odd_logged = 0;
 
 	ChiakiSession *session = ctrl->session;
 	uint16_t remote_counter = 0;

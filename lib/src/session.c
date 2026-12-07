@@ -6,6 +6,7 @@
 #include <chiaki/http.h>
 #include <chiaki/base64.h>
 #include <chiaki/random.h>
+#include <chiaki/time.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,8 @@
 #define SESSION_PORT					9295
 
 #define SESSION_EXPECT_TIMEOUT_MS		5000
+// P5M: how long the console may take to switch from the line test to the stream (see below)
+#define SESSION_SWITCH_TIMEOUT_MS		30000
 
 #define SESSION_EXPECT_CTRL_START_MS    10000
 #define SESSION_EXPECT_CTRL_START_RUDP_MS 1500
@@ -660,14 +663,36 @@ ctrl_failed:
 			CHIAKI_LOGE(session->log, "Failed to send switch to stream connection message");
 			QUIT(quit_ctrl);
 		}
-		err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_TIMEOUT_MS, session_check_state_pred_stream_connection_switch, session);
-		if(!session->stream_connection_switch_received)
+		/* P5M: the console answers this within half a second when all is well. Once it took
+		 * longer: its first message after the request came 3 s late instead of 60 ms, and
+		 * the ack was not there after the 5 s allowed here, so a connection whose Ctrl was
+		 * alive and answering heartbeats was thrown away. A slow console (just woken, a game
+		 * starting) or an answer that is lost and sent again needs more time. Ctrl reports a
+		 * console that is really gone, so waiting longer costs nothing when it works. */
+		uint64_t switch_start_ms = chiaki_time_now_monotonic_ms();
+		while(!session_check_state_pred_stream_connection_switch(session))
 		{
-			CHIAKI_LOGE(session->log, "Failed to receive switch to stream connection ack!");
-			QUIT(quit_ctrl);
+			uint64_t waited_ms = chiaki_time_now_monotonic_ms() - switch_start_ms;
+			if(waited_ms >= SESSION_SWITCH_TIMEOUT_MS)
+				break;
+			if(waited_ms >= SESSION_EXPECT_TIMEOUT_MS)
+				CHIAKI_LOGW(session->log, "P5M: no switch to stream connection ack after %llu s, still waiting", (unsigned long long)(waited_ms / 1000));
+			err = chiaki_cond_timedwait_pred(&session->state_cond, &session->state_mutex, SESSION_EXPECT_TIMEOUT_MS, session_check_state_pred_stream_connection_switch, session);
 		}
 		CHECK_STOP(quit_ctrl);
-		CHIAKI_LOGI(session->log, "Received Switch to Stream Connection Ack... Switching to Stream Connection now");
+		if(!session->stream_connection_switch_received)
+		{
+			CHIAKI_LOGE(session->log, "Failed to receive switch to stream connection ack! (waited %llu ms, ctrl %s)",
+					(unsigned long long)(chiaki_time_now_monotonic_ms() - switch_start_ms), session->ctrl_failed ? "failed" : "alive");
+			// a reason the app can tell from the others (it was NONE, shown as "Unknown")
+			if(session->quit_reason == CHIAKI_QUIT_REASON_NONE)
+				session->quit_reason = CHIAKI_QUIT_REASON_CTRL_UNKNOWN;
+			if(!session->quit_reason_str)
+				session->quit_reason_str = strdup("no switch to stream connection ack");
+			QUIT(quit_ctrl);
+		}
+		CHIAKI_LOGI(session->log, "Received Switch to Stream Connection Ack after %llu ms... Switching to Stream Connection now",
+				(unsigned long long)(chiaki_time_now_monotonic_ms() - switch_start_ms));
 	}
 
 	err = chiaki_random_bytes_crypt(session->handshake_key, sizeof(session->handshake_key));
