@@ -52,6 +52,8 @@ enum {
 	PS5_EV_QUIT = 4,         /* a = ChiakiQuitReason, b = is error, msg = reason */
 	PS5_EV_RUMBLE = 5,       /* a = left (low), b = right (high) */
 	PS5_EV_AUDIO_FORMAT = 6, /* a = channels, b = rate */
+	PS5_EV_TRIGGER = 7,      /* adaptive triggers: a = effect type of L2 | of R2 << 8,
+	                            msg = 40 hex digits, the 10 parameter bytes of L2 then of R2 */
 };
 typedef void (*Ps5EventCb)(int32_t type, int32_t a, int32_t b, const char *msg, void *user);
 

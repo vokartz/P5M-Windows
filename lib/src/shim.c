@@ -439,6 +439,23 @@ static void event_cb(ChiakiEvent *e, void *user)
 		case CHIAKI_EVENT_RUMBLE:
 			s->ev(PS5_EV_RUMBLE, e->rumble.left, e->rumble.right, NULL, s->user);
 			break;
+		case CHIAKI_EVENT_TRIGGER_EFFECTS:
+		{
+			/* P5M: what the game does with the adaptive triggers (resistance, a weapon's
+			 * break point, vibration), for an app that can make it felt some other way */
+			static const char digits[] = "0123456789abcdef";
+			char hex[41];
+			for(int i = 0; i < 10; i++)
+			{
+				hex[i * 2] = digits[e->trigger_effects.left[i] >> 4];
+				hex[i * 2 + 1] = digits[e->trigger_effects.left[i] & 0xf];
+				hex[20 + i * 2] = digits[e->trigger_effects.right[i] >> 4];
+				hex[20 + i * 2 + 1] = digits[e->trigger_effects.right[i] & 0xf];
+			}
+			hex[40] = 0;
+			s->ev(PS5_EV_TRIGGER, e->trigger_effects.type_left | (e->trigger_effects.type_right << 8), 0, hex, s->user);
+			break;
+		}
 		default:
 			break;
 	}
