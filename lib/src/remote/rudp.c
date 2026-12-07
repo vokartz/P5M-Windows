@@ -231,11 +231,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_send_ctrl_message(RudpInstance *rudp, 
     message.data = data;
     rudp_message_serialize(&message, serialized_msg, &msg_size);
     ChiakiErrorCode err = chiaki_rudp_send_raw(rudp, serialized_msg, msg_size);
+    // P5M: the counter is used up either way; a first send that failed is left to the send buffer
     if(err != CHIAKI_ERR_SUCCESS)
-    {
-        free(serialized_msg);
-        return err;
-    }
+        CHIAKI_LOGW(rudp->log, "Rudp could not send ctrl message now (%s), it stays in the send buffer", chiaki_error_string(err));
     err = chiaki_rudp_send_buffer_push(&rudp->send_buffer, counter_ack, serialized_msg, msg_size);
     return err;
 }
@@ -431,18 +429,23 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_rudp_recv_only(RudpInstance *rudp, size_t b
 {
     uint8_t buf[buf_size];
 	CHIAKI_SSIZET_TYPE received_sz = recv(rudp->sock, (CHIAKI_SOCKET_BUF_TYPE) buf, buf_size, 0);
-	if(received_sz < 0 && chiaki_socket_udp_error_is_icmp())
+	// P5M: this is the Ctrl connection of a running stream. A recv error other than a dead
+	// socket (an ICMP report, a datagram the kernel dropped, the network away for a moment)
+	// and a datagram too short to be RUDP are passed over: ending Ctrl for them stopped the
+	// heartbeat replies, and the console closed the session a little later.
+	if(received_sz < 0 && !chiaki_socket_error_is_fatal())
 	{
-		// P5M: only a router's ICMP report; the socket still works
-		CHIAKI_LOGW(rudp->log, "Rudp recv: ICMP error report from the network, ignored");
+		CHIAKI_LOGW(rudp->log, "Rudp recv: " CHIAKI_SOCKET_ERROR_FMT ", ignored", CHIAKI_SOCKET_ERROR_VALUE);
 		return CHIAKI_ERR_TIMEOUT;
 	}
-	if(received_sz <= 8)
+	if(received_sz >= 0 && received_sz <= 8)
 	{
-		if(received_sz < 0)
-			CHIAKI_LOGE(rudp->log, "Rudp recv failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
-		else
-			CHIAKI_LOGE(rudp->log, "Rudp recv returned less than the required 8 byte RUDP header");
+		CHIAKI_LOGW(rudp->log, "Rudp recv: %d bytes, less than an RUDP header, ignored", (int)received_sz);
+		return CHIAKI_ERR_TIMEOUT;
+	}
+	if(received_sz < 0)
+	{
+		CHIAKI_LOGE(rudp->log, "Rudp recv failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
 		return CHIAKI_ERR_NETWORK;
 	}
     CHIAKI_LOGV(rudp->log, "Receiving message:");

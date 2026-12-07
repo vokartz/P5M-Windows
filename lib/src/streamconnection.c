@@ -1828,6 +1828,17 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_corrupt_frame(ChiakiStreamC
 		return CHIAKI_ERR_UNKNOWN;
 	}
 
+	// P5M: while frames are missing this is called for every frame that arrives, 60 times a
+	// second, each time with the same start and an end one further on. Each is a reliable
+	// message that is sent again until acked, on a line that is losing packets at that very
+	// moment. The newest report covers the older ones, so one every 50 ms says the same.
+	const uint64_t now_ms = chiaki_time_now_monotonic_ms();
+	if(stream_connection->corrupt_last_ms && start == stream_connection->corrupt_last_start
+		&& now_ms - stream_connection->corrupt_last_ms < 50)
+		return CHIAKI_ERR_SUCCESS;
+	stream_connection->corrupt_last_ms = now_ms;
+	stream_connection->corrupt_last_start = start;
+
 	CHIAKI_LOGW(stream_connection->log, "StreamConnection reporting corrupt frame(s) from %u to %u", (unsigned int)start, (unsigned int)end);
 	return chiaki_takion_send_message_data(&stream_connection->takion, 1, 2, buf, stream.bytes_written, NULL);
 }

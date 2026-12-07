@@ -285,6 +285,23 @@ static void chiaki_audio_receiver_frame(ChiakiAudioReceiver *audio_receiver, Chi
 
 		if(audio_receiver->playback_started && audio_receiver->next_frame_index_valid)
 		{
+			// P5M: after a stall the first frame that comes is far ahead of the one waited
+			// for. Every missing frame in between used to be handed to the sink as a loss to
+			// conceal, one after the other on the takion thread: 10 s of stall were a
+			// thousand decodes and callbacks in one burst, while the video waited. A gap of
+			// more than 8 frames (80 ms) is not concealed, the sound goes on where it is.
+			if(audio_receiver->jitter_buffer_count > 0)
+			{
+				int oldest_now = chiaki_audio_receiver_find_oldest_audio_slot(audio_receiver);
+				if(oldest_now >= 0 && chiaki_seq_num_16_gt(audio_receiver->jitter_buffer[oldest_now].frame_index,
+						(ChiakiSeqNum16)(audio_receiver->next_frame_index + 8)))
+				{
+					CHIAKI_LOGI(audio_receiver->log, "Audio: %u frames missing, going on at frame %u",
+							(unsigned)(ChiakiSeqNum16)(audio_receiver->jitter_buffer[oldest_now].frame_index - audio_receiver->next_frame_index),
+							(unsigned)audio_receiver->jitter_buffer[oldest_now].frame_index);
+					audio_receiver->next_frame_index = audio_receiver->jitter_buffer[oldest_now].frame_index;
+				}
+			}
 			int slot = chiaki_audio_receiver_find_audio_slot(audio_receiver, audio_receiver->next_frame_index);
 			if(slot >= 0)
 			{

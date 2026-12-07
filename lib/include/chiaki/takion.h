@@ -160,6 +160,9 @@ typedef struct chiaki_takion_t
 	ChiakiReorderQueue data_queue;
 	ChiakiReorderQueue video_queue;
 	bool video_queue_initialized;
+	uint64_t last_recv_ms;       // P5M: when the last datagram came (the silence watchdog)
+	unsigned recv_errors_in_row; // P5M: recv errors without a datagram in between
+	int64_t video_last_packet_us; // P5M: when the last video packet came
 	bool send_buffer_initialized; // P5M: finished in chiaki_takion_close, after the thread
 	int64_t video_queue_head_wait_start_us;
 	uint64_t video_queue_head_wait_seq_num;

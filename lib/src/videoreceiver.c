@@ -393,6 +393,16 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 					video_receiver->frames_lost_total++;
 					chiaki_mutex_unlock(&video_receiver->frames_lost_mutex);
 					CHIAKI_LOGW(video_receiver->log, "Missing reference frame %d for decoding frame %d", (int)ref_frame_index, (int)video_receiver->frame_index_cur);
+					// P5M: nothing can be decoded until a frame comes that needs no reference we
+					// lack. Once the 3 s wait for a key frame had been given up, nobody asked for
+					// one any more and the picture stayed frozen for good. Ask, twice a second.
+					const uint64_t now_ref = chiaki_time_now_monotonic_ms();
+					if(now_ref - video_receiver->idr_last_request_ms > 500)
+					{
+						video_receiver->idr_last_request_ms = now_ref;
+						CHIAKI_LOGI(video_receiver->log, "No usable reference frame, asking for a key frame");
+						stream_connection_send_idr_request(&video_receiver->session->stream_connection);
+					}
 				}
 			}
 		}

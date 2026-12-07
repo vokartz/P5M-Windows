@@ -32,6 +32,8 @@ typedef struct chiaki_stream_connection_t
 	struct chiaki_session_t *session;
 	ChiakiLog *log;
 	ChiakiTakion takion;
+	uint64_t corrupt_last_ms;         // P5M: when the last corrupt frame report was sent
+	ChiakiSeqNum16 corrupt_last_start; // P5M: and where its range began
 	uint8_t *ecdh_secret;
 	size_t ecdh_secret_size;
 	/** Key exchange on secp521r1 for Takion 13 and later, replacing session->ecdh for this connection. */

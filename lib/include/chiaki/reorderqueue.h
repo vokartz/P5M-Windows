@@ -78,6 +78,19 @@ static inline size_t chiaki_reorder_queue_size(ChiakiReorderQueue *queue)
 	return ((size_t)1) << queue->size_exp;
 }
 
+/** P5M: the sequence number the queue waits for next. */
+static inline uint64_t chiaki_reorder_queue_begin(ChiakiReorderQueue *queue)
+{
+	return queue->begin;
+}
+
+/** P5M: an empty queue starts anew at seq_num (after a long silence); nothing happens if it holds anything. */
+static inline void chiaki_reorder_queue_rebase(ChiakiReorderQueue *queue, uint64_t seq_num)
+{
+	if(queue->count == 0)
+		queue->begin = seq_num;
+}
+
 static inline uint64_t chiaki_reorder_queue_count(ChiakiReorderQueue *queue)
 {
 	return queue->count;

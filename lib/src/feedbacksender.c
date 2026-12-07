@@ -20,6 +20,12 @@
 // a lost press arrives 10 ms late instead of 30.
 #define FEEDBACK_HISTORY_TAIL_RESENDS 4
 #define FEEDBACK_HISTORY_TAIL_RESEND_MS 10
+// P5M: buttons and triggers travel only in history packets, sent once and repeated 4 times
+// within 40 ms. If the line dropped all five (a stall of 50 ms does), the console never
+// learned of the press or the release until the next button event: a button stayed down,
+// the pad seemed stuck. The last history packet is now sent again every 200 ms for as long
+// as nothing new happens; it only repeats the state the console should already have.
+#define FEEDBACK_HISTORY_KEEPALIVE_MS 200
 
 static void *feedback_sender_thread_func(void *user);
 static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state);
@@ -314,6 +320,13 @@ static void *feedback_sender_thread_func(void *user)
 				if(tail < next_timeout)
 					next_timeout = tail;
 			}
+			else if(feedback_sender->history_last_size > 0)
+			{
+				uint64_t since = now_ms - feedback_sender->history_last_ms;
+				uint64_t keep = since < FEEDBACK_HISTORY_KEEPALIVE_MS ? FEEDBACK_HISTORY_KEEPALIVE_MS - since : 0;
+				if(keep < next_timeout)
+					next_timeout = keep;
+			}
 
 			err = chiaki_cond_timedwait_pred(&feedback_sender->state_cond, &feedback_sender->state_mutex, next_timeout, state_cond_check, feedback_sender);
 			if(err != CHIAKI_ERR_SUCCESS && err != CHIAKI_ERR_TIMEOUT)
@@ -365,6 +378,14 @@ static void *feedback_sender_thread_func(void *user)
 			history_buf_size = feedback_sender->history_last_size;
 			memcpy(history_buf, feedback_sender->history_last, history_buf_size);
 			feedback_sender->history_tail_resends--;
+			feedback_sender->history_last_ms = now_ms;
+			send_feedback_history = true;
+		}
+		else if(feedback_sender->history_tail_resends == 0 && feedback_sender->history_last_size > 0
+				&& now_ms - feedback_sender->history_last_ms >= FEEDBACK_HISTORY_KEEPALIVE_MS)
+		{
+			history_buf_size = feedback_sender->history_last_size;
+			memcpy(history_buf, feedback_sender->history_last, history_buf_size);
 			feedback_sender->history_last_ms = now_ms;
 			send_feedback_history = true;
 		}

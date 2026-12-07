@@ -13,9 +13,10 @@
 // stall of the line is not answered with a flood of resends.
 #define TAKION_DATA_RESEND_TIMEOUT_MS 200
 #define TAKION_DATA_RESEND_TIMEOUT_MAX_MS 600
+#define TAKION_DATA_RESEND_TIMEOUT_LONG_MS 1000
 #define TAKION_DATA_RESEND_WAKEUP_TIMEOUT_MS (TAKION_DATA_RESEND_TIMEOUT_MS/4)
 #define TAKION_DATA_RESEND_TRIES_MAX 25
-#define TAKION_SEND_BUFFER_SIZE 128
+#define TAKION_SEND_BUFFER_SIZE 1024
 
 #endif
 
@@ -114,8 +115,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_buffer_push(ChiakiTakionSendBuf
 
 	if(send_buffer->packets_count >= send_buffer->packets_size)
 	{
-		// P5M: full (a long stall). The oldest packet has been resent the longest and is the
-		// least useful; the new one (often a key frame request) must not be lost.
+		// P5M: full (1024 packets: a stall of minutes; the silence watchdog ends the takion
+		// long before). The oldest packet goes so that the new one has a place.
 		CHIAKI_LOGE(send_buffer->log, "Takion Send Buffer overflow, dropping the oldest packet %#llx", (unsigned long long)send_buffer->packets[0].seq_num);
 		free(send_buffer->packets[0].buf);
 		memmove(send_buffer->packets, send_buffer->packets + 1, (send_buffer->packets_count - 1) * sizeof(ChiakiTakionSendBufferPacket));
@@ -272,22 +273,17 @@ static void takion_send_buffer_resend(ChiakiTakionSendBuffer *send_buffer)
 		uint64_t timeout = TAKION_DATA_RESEND_TIMEOUT_MS + 50 * packet->tries;
 		if(timeout > TAKION_DATA_RESEND_TIMEOUT_MAX_MS)
 			timeout = TAKION_DATA_RESEND_TIMEOUT_MAX_MS;
+		if(packet->tries >= TAKION_DATA_RESEND_TRIES_MAX)
+			timeout = TAKION_DATA_RESEND_TIMEOUT_LONG_MS; // a long stall: once a second is enough
 		if(now - packet->last_send_ms > timeout)
 		{
-			if(packet->tries >= TAKION_DATA_RESEND_TRIES_MAX)
-			{
-				const ChiakiSeqNum32 seq = packet->seq_num;
-				CHIAKI_LOGI(send_buffer->log, "Hit max retries of %d tries... giving up on packet with seqnum %#llx", TAKION_DATA_RESEND_TRIES_MAX, (unsigned long long)seq);
-				// the ack removes it (and older ones): the array changes, so look again from the start
-				chiaki_mutex_unlock(&send_buffer->mutex);
-				chiaki_takion_send_buffer_ack(send_buffer, seq, NULL, NULL);
-				chiaki_mutex_lock(&send_buffer->mutex);
-				if(send_buffer->should_stop)
-					return;
-				i = 0;
-				continue;
-			}
-			CHIAKI_LOGI(send_buffer->log, "Takion Send Buffer re-sending packet with seqnum %#llx, tries: %llu", (unsigned long long)packet->seq_num, (unsigned long long)packet->tries);
+			// P5M: a packet is never given up. It used to be dropped after 25 tries (about
+			// 13 s of stall); its sequence number then never reached the console, whose acks
+			// stopped at that hole, and nothing sent afterwards (heartbeats, key frame
+			// requests) was ever acked again: the stream did not come back from a stall it
+			// had in fact survived. It is sent until the console has it or the session ends.
+			if(packet->tries < 3 || packet->tries % 20 == 0)
+				CHIAKI_LOGI(send_buffer->log, "Takion Send Buffer re-sending packet with seqnum %#llx, tries: %llu", (unsigned long long)packet->seq_num, (unsigned long long)packet->tries);
 			packet->last_send_ms = now;
 			chiaki_takion_send_raw(send_buffer->takion, packet->buf, packet->buf_size);
 			packet->tries++;

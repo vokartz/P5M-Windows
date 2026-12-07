@@ -45,6 +45,8 @@ CHIAKI_EXPORT void chiaki_socket_udp_ignore_icmp(chiaki_socket_t sock);
 
 /** P5M: true when a failed recv() on a UDP socket was only such an ICMP report */
 CHIAKI_EXPORT bool chiaki_socket_udp_error_is_icmp(void);
+/** P5M: true when the last socket error means the socket itself is gone. */
+CHIAKI_EXPORT bool chiaki_socket_error_is_fatal(void);
 
 #ifdef __cplusplus
 }

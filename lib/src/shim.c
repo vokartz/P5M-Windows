@@ -54,6 +54,7 @@ struct Ps5Session {
 	int session_inited, decoder_inited, opus_inited;
 	int zero_copy;
 	int32_t haptic_l, haptic_r;  /* last rumble sent from the haptics stream */
+	uint64_t hap_last_ms;        /* when the last haptics frame came */
 	/* haptics numbers for the 10 s log line */
 	uint64_t hap_t0_ms;
 	uint32_t hap_frames, hap_loud, hap_events;
@@ -106,6 +107,7 @@ static void haptics_frame_cb(uint8_t *buf, size_t size, void *user)
 	if(R < 3) R = 0;
 
 	const uint64_t now = chiaki_time_now_monotonic_ms();
+	s->hap_last_ms = now;
 	if(!s->hap_t0_ms)
 		s->hap_t0_ms = now;
 	s->hap_frames++;
@@ -399,6 +401,18 @@ static void audio_frame_cb(int16_t *buf, size_t samples_count, void *user)
 	Ps5Session *s = user;
 	if(s->audio)
 		s->audio(buf, (uint32_t)samples_count, s->user);
+	/* P5M: the haptics stream sends frames only while there is something to feel, and its
+	 * last frame is often not silent. Without this the pad kept the last strength until
+	 * the app's effect ran out (seconds). The game's sound comes all the time, so it is
+	 * the clock here: no haptics frame for 150 ms means the vibration is over. */
+	if((s->haptic_l || s->haptic_r) && s->ev
+		&& chiaki_time_now_monotonic_ms() - s->hap_last_ms > 150)
+	{
+		s->haptic_l = 0;
+		s->haptic_r = 0;
+		s->hap_events++;
+		s->ev(PS5_EV_RUMBLE, 0, 0, NULL, s->user);
+	}
 }
 
 /* ---- session events ---- */

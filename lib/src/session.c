@@ -701,6 +701,12 @@ ctrl_failed:
 		CHIAKI_LOGE(session->log, "StreamConnection run failed");
 		session->quit_reason = CHIAKI_QUIT_REASON_STREAM_CONNECTION_UNKNOWN;
 	}
+	else if(session->ctrl_failed && !session->should_stop)
+	{
+		// P5M: the console closed Ctrl and that ended the stream (see ctrl.c): not a stop of ours
+		CHIAKI_LOGE(session->log, "Ctrl ended while streaming, the console closed the session");
+		session->quit_reason = CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_DISCONNECTED;
+	}
 	else
 	{
 		CHIAKI_LOGI(session->log, "StreamConnection completed successfully");

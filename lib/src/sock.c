@@ -39,6 +39,20 @@ CHIAKI_EXPORT void chiaki_socket_udp_ignore_icmp(chiaki_socket_t sock)
 #endif
 }
 
+CHIAKI_EXPORT bool chiaki_socket_error_is_fatal(void)
+{
+	// P5M: the errors after which a socket is of no use any more. Everything else a UDP
+	// recv reports (an ICMP report, a dropped datagram, the network away for a moment)
+	// passes, and ending the stream for it is the only thing that makes it permanent.
+#ifdef _WIN32
+	int e = WSAGetLastError();
+	return e == WSAENOTSOCK || e == WSAEBADF || e == WSAEINVAL || e == WSAEFAULT
+		|| e == WSANOTINITIALISED || e == WSAESHUTDOWN || e == WSAEINTR;
+#else
+	return errno == EBADF || errno == ENOTSOCK || errno == EINVAL || errno == EFAULT;
+#endif
+}
+
 CHIAKI_EXPORT bool chiaki_socket_udp_error_is_icmp(void)
 {
 #ifdef _WIN32

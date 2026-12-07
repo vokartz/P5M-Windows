@@ -528,10 +528,11 @@ static void *ctrl_thread_func(void *user)
 			}
 			if(message.data_size < 4)
 			{
-				CHIAKI_LOGE(ctrl->session->log, "Rudp ctrl message response too small");
+				// P5M: one odd datagram is not the end of the Ctrl connection
+				CHIAKI_LOGW(ctrl->session->log, "Rudp ctrl message too small, ignored");
 				chiaki_rudp_print_message(ctrl->session->rudp, &message);
-				ctrl_failed(ctrl, CHIAKI_QUIT_REASON_CTRL_UNKNOWN);
-				break;
+				chiaki_rudp_message_pointers_free(&message);
+				continue;
 			}
 			remote_counter = message.remote_counter;
 			while(true)
@@ -564,6 +565,10 @@ static void *ctrl_thread_func(void *user)
 					case 0xC0:
 						CHIAKI_LOGI(ctrl->session->log, "Received rudp finish message, stopping ctrl.");
 						ctrl_failed(ctrl, CHIAKI_QUIT_REASON_CTRL_UNKNOWN);
+						// P5M: the console closed Ctrl. While streaming nobody looked at
+						// ctrl_failed, so the session went on with a picture that would never
+						// move again and never told the app. The stream ends with it now.
+						chiaki_stream_connection_stop(&ctrl->session->stream_connection);
 						break;
 					default:
 						CHIAKI_LOGI(ctrl->session->log, "Received message of unknown type: 0x%04x", message.type);
@@ -844,7 +849,9 @@ static void ctrl_message_received(ChiakiCtrl *ctrl, uint16_t msg_type, uint8_t *
 			ctrl_message_received_switch_to_stream_connection(ctrl, payload, payload_size);
 			break;
 		default:
-			// CHIAKI_LOGW(ctrl->session->log, "Received Ctrl Message with unknown type %#x", msg_type);
+			// P5M: the type is logged: one such message came about a second before the
+			// console ended the session, and without the type it could not be told what it was
+			CHIAKI_LOGW(ctrl->session->log, "Received Ctrl Message with unknown type %#x, %zu bytes:", (unsigned)msg_type, (size_t)payload_size);
 			chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_WARNING, payload, payload_size);
 			break;
 	}
@@ -994,7 +1001,9 @@ static void ctrl_message_received_displaya(ChiakiCtrl *ctrl, uint8_t *payload, s
 	{
 		ctrl->cant_displaya = false;
 		CHIAKI_LOGI(ctrl->session->log, "Ctrl received message that the stream can now display.");
-		ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, false);
+		// P5M: no sink is set by the shim; calling the NULL callback crashed the app
+		if(ctrl->session->display_sink.cantdisplay_cb)
+			ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, false);
 	}
 }
 
@@ -1004,7 +1013,8 @@ static void ctrl_message_received_displayb(ChiakiCtrl *ctrl, uint8_t *payload, s
 	{
 		if(!(payload[0] == 0x01 && payload[1] == 0xff) && !ctrl->cant_displayb)
 		{
-			ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, true);
+			if(ctrl->session->display_sink.cantdisplay_cb)
+				ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, true);
 			CHIAKI_LOGI(ctrl->session->log, "Ctrl received message that the stream can't display due to displaying some content that can't be streamed.");
 			ctrl->cant_displayb = true;
 		}
@@ -1465,7 +1475,7 @@ static ChiakiErrorCode ctrl_connect(ChiakiCtrl *ctrl)
 	else
 		CHIAKI_LOGE(session->log, "No valid Server Type in ctrl response");
 
-	if(response.rp_prohibit)
+	if(response.rp_prohibit && ctrl->session->display_sink.cantdisplay_cb)
 		ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, true);
 
 	// if we already got more data than the header, put the rest in the buffer.
