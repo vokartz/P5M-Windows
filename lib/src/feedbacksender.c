@@ -163,8 +163,24 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 	return true;
 }
 
+/* a second controller's sender in a mode that sends nothing */
+static bool feedback_sender_muted(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
+{
+	return feedback_sender->pad_index && (mode == 0 || mode > 3);
+}
+
+CHIAKI_EXPORT void chiaki_feedback_sender_set_pad_mode(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
+{
+	chiaki_mutex_lock(&feedback_sender->state_mutex);
+	feedback_sender->pad_index_mode = mode;
+	chiaki_mutex_unlock(&feedback_sender->state_mutex);
+}
+
 static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state)
 {
+	uint8_t mode = feedback_sender->pad_index_mode;
+	if(feedback_sender_muted(feedback_sender, mode))
+		return;
 	ChiakiFeedbackState feedback_state;
 	feedback_state.left_x = state->left_x;
 	feedback_state.left_y = state->left_y;
@@ -186,9 +202,9 @@ static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, co
 	int patch_offset = -1;
 	if(feedback_sender->pad_index)
 	{
-		if(feedback_sender->pad_index_mode == 2)
+		if(mode == 2)
 			patch_offset = 0x19;
-		else if(feedback_sender->pad_index_mode == 3)
+		else if(mode == 3)
 			patch_offset = 0x1a;
 		else
 			header_byte = feedback_sender->pad_index;
@@ -203,6 +219,8 @@ static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_s
 {
 	//CHIAKI_LOGD(feedback_sender->log, "Feedback History:");
 	//chiaki_log_hexdump(feedback_sender->log, CHIAKI_LOG_DEBUG, buf, buf_size);
+	if(feedback_sender_muted(feedback_sender, feedback_sender->pad_index_mode))
+		return;
 	chiaki_takion_send_feedback_history_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, true), (uint8_t *)buf, buf_size,
 			feedback_sender->pad_index);
 }

@@ -78,6 +78,8 @@ typedef struct chiaki_stream_connection_t
 	// P5M: the takion is being closed or is closed: nothing is sent through it any more
 	bool takion_gone;
 	uint8_t rumble_byte0;
+	// P5M experiment: the second controller was announced to the console (controller id 1)
+	bool pad2_announced;
 
 	/**
 	 * signaled on change of state_finished or should_stop
@@ -125,6 +127,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_stop(ChiakiStreamConnecti
 
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_corrupt_frame(ChiakiStreamConnection *stream_connection, ChiakiSeqNum16 start, ChiakiSeqNum16 end);
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_idr_request(ChiakiStreamConnection *stream_connection);
+/** P5M experiment: how the second controller is sent from now on (0 off .. 4); needs ps5_pad2_enable before the session */
+CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnection *stream_connection, uint8_t mode);
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_debug_bitrate(ChiakiStreamConnection *stream_connection, bool send_toggle, bool send_change, float change);
 
 #ifdef __cplusplus

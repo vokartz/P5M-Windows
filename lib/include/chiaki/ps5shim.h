@@ -120,9 +120,13 @@ PS5SHIM_API void ps5_session_stats(Ps5Session *s, Ps5Stats *out);
 
 /* Experiment: a second controller on the same connection. Whether the console takes one, and
  * in which form, is not known. mode 0 = off (default), 1..3 = its state is sent with the
- * controller number in one of three places, 4 = it is only announced. Call before
+ * controller number in one of three places, 4 = it is only announced, 255 = ready but
+ * silent (nothing changes on the connection until ps5_session_pad2_mode). Call before
  * ps5_session_create; it holds for the sessions created after it. */
 PS5SHIM_API void ps5_pad2_enable(int32_t mode);
+/* While the stream runs (needs ps5_pad2_enable != 0 before the session): 0 = silent and the
+ * console told the second controller is gone, 1..4 as above. No reconnect needed. */
+PS5SHIM_API int32_t ps5_session_pad2_mode(Ps5Session *s, int32_t mode);
 /* The second controller's state (ignored while the experiment is off). */
 PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *pad);
 
