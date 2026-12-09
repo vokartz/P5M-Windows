@@ -283,6 +283,7 @@ typedef struct chiaki_session_t
 	// P5M experiment: a second controller (0 off; see streamconnection.c). Set before start.
 	uint8_t pad2_mode;
 	ChiakiControllerState controller_state2;
+	uint32_t controller_state2_raw_buttons;
 } ChiakiSession;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, ChiakiConnectInfo *connect_info, ChiakiLog *log);

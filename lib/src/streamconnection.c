@@ -184,7 +184,7 @@ static void stream_connection_takion_data_pad_info(ChiakiStreamConnection *strea
 static void stream_connection_takion_data_trigger_effects(ChiakiStreamConnection *stream_connection, uint8_t *buf, size_t buf_size);
 static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream_connection);
 static ChiakiErrorCode stream_connection_send_controller_connection(ChiakiStreamConnection *stream_connection);
-static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStreamConnection *stream_connection, int controller_id, bool connected);
+static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStreamConnection *stream_connection, int controller_id, bool connected, int controller_type);
 static ChiakiErrorCode stream_connection_enable_microphone(ChiakiStreamConnection *stream_connection);
 static ChiakiErrorCode stream_connection_send_disconnect(ChiakiStreamConnection *stream_connection);
 static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_connection, uint8_t *buf, size_t buf_size);
@@ -656,15 +656,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	chiaki_feedback_sender_set_controller_state(&stream_connection->feedback_sender, &session->controller_state);
 	// P5M experiment: a second controller. Nobody outside Sony knows how its packets look;
 	// the protocol has a controller id in the connection message and the console numbers
-	// the pads in what it sends, that is all. Modes 1..3 send its state with the index in
-	// one of three places, mode 4 only announces it, 255 = ready but silent: the app picks
-	// the mode while the stream runs (stream_connection_set_pad2_mode). Its sender sends
-	// nothing in modes 0, 4 and 255, so the connection is what it always was until then.
+	// the pads in what it sends, that is all. The forms are listed at
+	// stream_connection_set_pad2_mode; 255 = ready but silent: the app picks the form while
+	// the stream runs. Its sender starts silent, so the connection is what it always was
+	// until a form is picked.
 	stream_connection->pad2_announced = false;
 	if(session->pad2_mode)
 	{
 		ChiakiErrorCode e2 = chiaki_feedback_sender_init_ex(&stream_connection->feedback_sender2, &stream_connection->takion,
-				1, session->pad2_mode == 255 ? 0 : session->pad2_mode, &stream_connection->feedback_sender);
+				1, 0, &stream_connection->feedback_sender);
 		if(e2 == CHIAKI_ERR_SUCCESS)
 		{
 			stream_connection->feedback_sender2_active = true;
@@ -674,14 +674,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 			CHIAKI_LOGE(stream_connection->log, "[pad2] the second controller's sender did not start");
 	}
 	chiaki_mutex_unlock(&stream_connection->feedback_sender_mutex);
-	if(session->pad2_mode >= 1 && session->pad2_mode <= 4)
-	{
-		ChiakiErrorCode e2 = stream_connection_send_controller_connection_id(stream_connection, 1, true);
-		stream_connection->pad2_announced = e2 == CHIAKI_ERR_SUCCESS;
-		CHIAKI_LOGI(stream_connection->log, "[pad2] experiment mode %u: a second controller (id 1) announced to the console: %s; its state is %s",
-				(unsigned)session->pad2_mode, chiaki_error_string(e2),
-				stream_connection->feedback_sender2_active && session->pad2_mode <= 3 ? "sent" : "not sent");
-	}
+	if(session->pad2_mode >= 1 && session->pad2_mode <= STREAM_CONNECTION_PAD2_MODES)
+		stream_connection_set_pad2_mode(stream_connection, session->pad2_mode);
 	else if(session->pad2_mode == 255)
 		CHIAKI_LOGI(stream_connection->log, "[pad2] second controller ready, silent until a mode is picked");
 
@@ -1693,11 +1687,12 @@ static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream
 
 static ChiakiErrorCode stream_connection_send_controller_connection(ChiakiStreamConnection *stream_connection)
 {
-	return stream_connection_send_controller_connection_id(stream_connection, -1, true);
+	return stream_connection_send_controller_connection_id(stream_connection, -1, true, -1);
 }
 
 /* controller_id < 0: the message as it always was (no id in it) */
-static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStreamConnection *stream_connection, int controller_id, bool connected)
+/* controller_type < 0: the session's own (DualSense or DualShock 4) */
+static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStreamConnection *stream_connection, int controller_id, bool connected, int controller_type)
 {
 	ChiakiSession *session = stream_connection->session;
 	tkproto_TakionMessage msg;
@@ -1711,7 +1706,9 @@ static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStr
 	if(controller_id >= 0)
 		msg.controller_connection_payload.controller_id = controller_id;
 	msg.controller_connection_payload.has_controller_type = true;
-	msg.controller_connection_payload.controller_type = session->connect_info.enable_dualsense
+	msg.controller_connection_payload.controller_type = controller_type >= 0
+		? (tkproto_ControllerConnectionPayload_ControllerType)controller_type
+		: session->connect_info.enable_dualsense
 		? tkproto_ControllerConnectionPayload_ControllerType_DUALSENSE
 		: tkproto_ControllerConnectionPayload_ControllerType_DUALSHOCK4;
 
@@ -1936,9 +1933,18 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_debug_bitrate(ChiakiStreamC
 	return chiaki_takion_send_message_data(&stream_connection->takion, 1, 2, buf, stream.bytes_written, NULL);
 }
 
+/* The second controller's forms (all guesses; the console's reaction is what is looked for):
+ * 1 its state with the controller number in the state header's unknown byte
+ * 2 ... in state byte 0x19        3 ... in state byte 0x1a
+ * 4 only announced (its input goes into the first controller in the app)
+ * 5 its state with the first byte 0xa1 in place of 0xa0
+ * 6 as 1, announced as a DualShock 4
+ * 7 as 1, and the first controller announced again with id 0 before it
+ * 8 as 1, and its PS button sent as an XMB command for player 1 (the protocol's one
+ *   message that carries a player number) */
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnection *stream_connection, uint8_t mode)
 {
-	if(mode > 4)
+	if(mode > STREAM_CONNECTION_PAD2_MODES)
 		mode = 0;
 	chiaki_mutex_lock(&stream_connection->feedback_sender_mutex);
 	if(!stream_connection->feedback_sender2_active || stream_connection->takion_gone)
@@ -1947,21 +1953,54 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnec
 		return CHIAKI_ERR_DISCONNECTED;
 	}
 	chiaki_feedback_sender_set_pad_mode(&stream_connection->feedback_sender2, mode);
-	// the console is told of the second controller when a mode is picked, and that it is
-	// gone again when the experiment is switched off
+	// the console is told of the second controller each time a form is picked (the forms
+	// differ in how it is announced), and that it is gone when the experiment is switched off
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
-	bool announce = mode != 0;
 	const char *told = "nothing";
-	if(announce != stream_connection->pad2_announced)
+	if(mode)
 	{
-		err = stream_connection_send_controller_connection_id(stream_connection, 1, announce);
+		if(mode == 7)
+		{
+			ChiakiErrorCode e0 = stream_connection_send_controller_connection_id(stream_connection, 0, true, -1);
+			CHIAKI_LOGI(stream_connection->log, "[pad2] the first controller announced again with id 0: %s", chiaki_error_string(e0));
+		}
+		err = stream_connection_send_controller_connection_id(stream_connection, 1, true,
+				mode == 6 ? tkproto_ControllerConnectionPayload_ControllerType_DUALSHOCK4 : -1);
 		if(err == CHIAKI_ERR_SUCCESS)
-			stream_connection->pad2_announced = announce;
-		told = announce ? "a second controller (id 1) connected" : "the second controller (id 1) disconnected";
+			stream_connection->pad2_announced = true;
+		told = mode == 6 ? "a second controller (id 1, DualShock 4) connected" : "a second controller (id 1) connected";
+	}
+	else if(stream_connection->pad2_announced)
+	{
+		err = stream_connection_send_controller_connection_id(stream_connection, 1, false, -1);
+		if(err == CHIAKI_ERR_SUCCESS)
+			stream_connection->pad2_announced = false;
+		told = "the second controller (id 1) disconnected";
 	}
 	chiaki_mutex_unlock(&stream_connection->feedback_sender_mutex);
 	CHIAKI_LOGI(stream_connection->log, "[pad2] mode %u now; the console was told: %s (%s); its state is %s", (unsigned)mode, told,
-			chiaki_error_string(err), mode >= 1 && mode <= 3 ? "sent" : "not sent");
+			chiaki_error_string(err), mode && mode != 4 ? "sent" : "not sent");
+	return err;
+}
+
+/* P5M experiment (mode 8): the PS button of player `player_id` as an XMB command */
+CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_xmb_command(ChiakiStreamConnection *stream_connection, int player_id)
+{
+	if(stream_connection->takion_gone)
+		return CHIAKI_ERR_DISCONNECTED;
+	tkproto_TakionMessage msg;
+	memset(&msg, 0, sizeof(msg));
+	msg.type = tkproto_TakionMessage_PayloadType_XMBCOMMAND;
+	msg.has_xmb_command_payload = true;
+	msg.xmb_command_payload.command = tkproto_XmbCommandPayload_XmbCommand_TOGGLE;
+	msg.xmb_command_payload.has_player_id = true;
+	msg.xmb_command_payload.player_id = player_id;
+	uint8_t buf[256];
+	pb_ostream_t stream = pb_ostream_from_buffer(buf, sizeof(buf));
+	if(!pb_encode(&stream, tkproto_TakionMessage_fields, &msg))
+		return CHIAKI_ERR_UNKNOWN;
+	ChiakiErrorCode err = chiaki_takion_send_message_data(&stream_connection->takion, 1, 1, buf, stream.bytes_written, NULL);
+	CHIAKI_LOGI(stream_connection->log, "[pad2] PS button of player %d sent as an XMB command: %s", player_id, chiaki_error_string(err));
 	return err;
 }
 

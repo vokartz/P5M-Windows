@@ -127,8 +127,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_stop(ChiakiStreamConnecti
 
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_corrupt_frame(ChiakiStreamConnection *stream_connection, ChiakiSeqNum16 start, ChiakiSeqNum16 end);
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_idr_request(ChiakiStreamConnection *stream_connection);
-/** P5M experiment: how the second controller is sent from now on (0 off .. 4); needs ps5_pad2_enable before the session */
+/** P5M experiment: how many forms of the second controller there are (streamconnection.c) */
+#define STREAM_CONNECTION_PAD2_MODES 8
+/** P5M experiment: how the second controller is sent from now on (0 off .. 8); needs ps5_pad2_enable before the session */
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnection *stream_connection, uint8_t mode);
+CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_xmb_command(ChiakiStreamConnection *stream_connection, int player_id);
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_debug_bitrate(ChiakiStreamConnection *stream_connection, bool send_toggle, bool send_change, float change);
 
 #ifdef __cplusplus

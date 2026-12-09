@@ -166,7 +166,7 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 /* a second controller's sender in a mode that sends nothing */
 static bool feedback_sender_muted(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
 {
-	return feedback_sender->pad_index && (mode == 0 || mode > 3);
+	return feedback_sender->pad_index && (mode == 0 || mode == 4 || mode > 8);
 }
 
 CHIAKI_EXPORT void chiaki_feedback_sender_set_pad_mode(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
@@ -200,17 +200,19 @@ static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, co
 
 	uint8_t header_byte = 0;
 	int patch_offset = -1;
+	uint8_t patch_value = feedback_sender->pad_index;
 	if(feedback_sender->pad_index)
 	{
-		if(mode == 2)
-			patch_offset = 0x19;
-		else if(mode == 3)
-			patch_offset = 0x1a;
-		else
-			header_byte = feedback_sender->pad_index;
+		switch(mode)
+		{
+			case 2: patch_offset = 0x19; break;
+			case 3: patch_offset = 0x1a; break;
+			case 5: patch_offset = 0; patch_value = 0xa0 | feedback_sender->pad_index; break;
+			default: header_byte = feedback_sender->pad_index; break;
+		}
 	}
 	ChiakiErrorCode err = chiaki_takion_send_feedback_state_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, false),
-			&feedback_state, header_byte, patch_offset, feedback_sender->pad_index);
+			&feedback_state, header_byte, patch_offset, patch_value);
 	if(err != CHIAKI_ERR_SUCCESS)
 		CHIAKI_LOGE(feedback_sender->log, "FeedbackSender failed to send Feedback State");
 }
@@ -221,8 +223,7 @@ static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_s
 	//chiaki_log_hexdump(feedback_sender->log, CHIAKI_LOG_DEBUG, buf, buf_size);
 	if(feedback_sender_muted(feedback_sender, feedback_sender->pad_index_mode))
 		return;
-	chiaki_takion_send_feedback_history_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, true), (uint8_t *)buf, buf_size,
-			feedback_sender->pad_index);
+	chiaki_takion_send_feedback_history_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, true), (uint8_t *)buf, buf_size, 0);
 }
 
 static void feedback_sender_flush_history_locked(ChiakiFeedbackSender *feedback_sender)

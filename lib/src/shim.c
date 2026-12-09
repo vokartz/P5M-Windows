@@ -503,7 +503,7 @@ static ChiakiErrorCode psn_connect(Ps5Session *s, const Ps5ConnectInfo *info)
  * change its layout for callers built against the older header) */
 static int pad2_wanted = 0;
 
-PS5SHIM_API void ps5_pad2_enable(int32_t mode) { pad2_wanted = (mode >= 0 && mode <= 4) || mode == 255 ? mode : 0; }
+PS5SHIM_API void ps5_pad2_enable(int32_t mode) { pad2_wanted = (mode >= 0 && mode <= STREAM_CONNECTION_PAD2_MODES) || mode == 255 ? mode : 0; }
 
 PS5SHIM_API int32_t ps5_version(void) { return PS5SHIM_VERSION; }
 
@@ -670,7 +670,7 @@ PS5SHIM_API int32_t ps5_session_pad2_mode(Ps5Session *s, int32_t mode)
 {
 	if(!s->session_inited || !s->session.pad2_mode)
 		return CHIAKI_ERR_UNINITIALIZED;
-	return stream_connection_set_pad2_mode(&s->session.stream_connection, (uint8_t)(mode >= 0 && mode <= 4 ? mode : 0));
+	return stream_connection_set_pad2_mode(&s->session.stream_connection, (uint8_t)(mode >= 0 && mode <= STREAM_CONNECTION_PAD2_MODES ? mode : 0));
 }
 
 PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *p)

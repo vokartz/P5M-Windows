@@ -252,6 +252,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, Chiaki
 
 	chiaki_controller_state_set_idle(&session->controller_state);
 	chiaki_controller_state_set_idle(&session->controller_state2);
+	session->controller_state2_raw_buttons = 0;
 	session->pad2_mode = 0;
 
 	session->connect_info.ps5 = connect_info->ps5;
@@ -347,9 +348,20 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_set_controller_state2(ChiakiSession
 	ChiakiErrorCode err = chiaki_mutex_lock(&session->stream_connection.feedback_sender_mutex);
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
-	session->controller_state2 = *state;
+	// form 8: its PS button goes as an XMB command for player 1, not as a button
+	bool xmb = false;
+	ChiakiControllerState st = *state;
+	if(session->stream_connection.feedback_sender2_active && session->stream_connection.feedback_sender2.pad_index_mode == 8)
+	{
+		xmb = (st.buttons & CHIAKI_CONTROLLER_BUTTON_PS) && !(session->controller_state2_raw_buttons & CHIAKI_CONTROLLER_BUTTON_PS);
+		st.buttons &= ~(uint32_t)CHIAKI_CONTROLLER_BUTTON_PS;
+	}
+	session->controller_state2_raw_buttons = state->buttons;
+	session->controller_state2 = st;
 	if(session->stream_connection.feedback_sender2_active)
 		chiaki_feedback_sender_set_controller_state(&session->stream_connection.feedback_sender2, &session->controller_state2);
+	if(xmb)
+		stream_connection_send_xmb_command(&session->stream_connection, 1);
 	chiaki_mutex_unlock(&session->stream_connection.feedback_sender_mutex);
 	return CHIAKI_ERR_SUCCESS;
 }

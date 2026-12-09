@@ -39,8 +39,9 @@ typedef struct chiaki_feedback_sender_t
 
 	// P5M experiment: a sender for a second controller. pad_index 0 is the usual one and
 	// sends exactly what it always sent. Where the index goes is a guess (pad_index_mode):
-	// 1 the header's unknown byte, 2 state byte 0x19, 3 state byte 0x1a (history packets
-	// carry it in the header byte in every mode); 0 and 4: a second sender sends nothing.
+	// 1, 6, 7, 8 the state header's unknown byte, 2 state byte 0x19, 3 state byte 0x1a,
+	// 5 the state's first byte (0xa0 | index); 0 and 4: a second sender sends nothing.
+	// History packets keep 0 in their header byte (it may be the event count minus one).
 	// The mode may change while the stream runs. Sequence numbers come from seq_owner, so
 	// they only ever rise on the connection whatever the console keys them by.
 	uint8_t pad_index;
