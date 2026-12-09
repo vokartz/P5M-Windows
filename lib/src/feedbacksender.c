@@ -35,8 +35,25 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion)
 {
+	return chiaki_feedback_sender_init_ex(feedback_sender, takion, 0, 0, NULL);
+}
+
+static ChiakiSeqNum16 feedback_sender_next_seq(ChiakiFeedbackSender *feedback_sender, bool history)
+{
+	ChiakiFeedbackSender *o = feedback_sender->seq_owner ? feedback_sender->seq_owner : feedback_sender;
+	chiaki_mutex_lock(&o->seq_mutex);
+	ChiakiSeqNum16 v = history ? o->history_seq_num++ : o->state_seq_num++;
+	chiaki_mutex_unlock(&o->seq_mutex);
+	return v;
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init_ex(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion, uint8_t pad_index, uint8_t pad_index_mode, ChiakiFeedbackSender *seq_owner)
+{
 	feedback_sender->log = takion->log;
 	feedback_sender->takion = takion;
+	feedback_sender->pad_index = pad_index;
+	feedback_sender->pad_index_mode = pad_index_mode;
+	feedback_sender->seq_owner = seq_owner;
 
 	chiaki_controller_state_set_idle(&feedback_sender->controller_state_prev);
 	chiaki_controller_state_set_idle(&feedback_sender->controller_state_history_prev);
@@ -57,9 +74,13 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *
 	if(err != CHIAKI_ERR_SUCCESS)
 		return err;
 
-	err = chiaki_mutex_init(&feedback_sender->state_mutex, false);
+	err = chiaki_mutex_init(&feedback_sender->seq_mutex, false);
 	if(err != CHIAKI_ERR_SUCCESS)
 		goto error_history_buffer;
+
+	err = chiaki_mutex_init(&feedback_sender->state_mutex, false);
+	if(err != CHIAKI_ERR_SUCCESS)
+		goto error_seq_mutex;
 
 	err = chiaki_cond_init(&feedback_sender->state_cond);
 	if(err != CHIAKI_ERR_SUCCESS)
@@ -76,6 +97,8 @@ error_cond:
 	chiaki_cond_fini(&feedback_sender->state_cond);
 error_mutex:
 	chiaki_mutex_fini(&feedback_sender->state_mutex);
+error_seq_mutex:
+	chiaki_mutex_fini(&feedback_sender->seq_mutex);
 error_history_buffer:
 	chiaki_feedback_history_buffer_fini(&feedback_sender->history_buf);
 	return err;
@@ -90,6 +113,7 @@ CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_se
 	chiaki_thread_join(&feedback_sender->thread, NULL);
 	chiaki_cond_fini(&feedback_sender->state_cond);
 	chiaki_mutex_fini(&feedback_sender->state_mutex);
+	chiaki_mutex_fini(&feedback_sender->seq_mutex);
 	chiaki_feedback_history_buffer_fini(&feedback_sender->history_buf);
 }
 
@@ -158,7 +182,19 @@ static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, co
 	feedback_state.orient_z = state->orient_z;
 	feedback_state.orient_w = state->orient_w;
 
-	ChiakiErrorCode err = chiaki_takion_send_feedback_state(feedback_sender->takion, feedback_sender->state_seq_num++, &feedback_state);
+	uint8_t header_byte = 0;
+	int patch_offset = -1;
+	if(feedback_sender->pad_index)
+	{
+		if(feedback_sender->pad_index_mode == 2)
+			patch_offset = 0x19;
+		else if(feedback_sender->pad_index_mode == 3)
+			patch_offset = 0x1a;
+		else
+			header_byte = feedback_sender->pad_index;
+	}
+	ChiakiErrorCode err = chiaki_takion_send_feedback_state_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, false),
+			&feedback_state, header_byte, patch_offset, feedback_sender->pad_index);
 	if(err != CHIAKI_ERR_SUCCESS)
 		CHIAKI_LOGE(feedback_sender->log, "FeedbackSender failed to send Feedback State");
 }
@@ -167,7 +203,8 @@ static void feedback_sender_send_history_packet(ChiakiFeedbackSender *feedback_s
 {
 	//CHIAKI_LOGD(feedback_sender->log, "Feedback History:");
 	//chiaki_log_hexdump(feedback_sender->log, CHIAKI_LOG_DEBUG, buf, buf_size);
-	chiaki_takion_send_feedback_history(feedback_sender->takion, feedback_sender->history_seq_num++, (uint8_t *)buf, buf_size);
+	chiaki_takion_send_feedback_history_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, true), (uint8_t *)buf, buf_size,
+			feedback_sender->pad_index);
 }
 
 static void feedback_sender_flush_history_locked(ChiakiFeedbackSender *feedback_sender)

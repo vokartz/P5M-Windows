@@ -251,6 +251,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, Chiaki
 	}
 
 	chiaki_controller_state_set_idle(&session->controller_state);
+	chiaki_controller_state_set_idle(&session->controller_state2);
+	session->pad2_mode = 0;
 
 	session->connect_info.ps5 = connect_info->ps5;
 	const uint8_t did_prefix[] = { 0x00, 0x18, 0x00, 0x00, 0x00, 0x07, 0x00, 0x40, 0x00, 0x80 };
@@ -338,6 +340,18 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_join(ChiakiSession *session)
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_request_idr(ChiakiSession *session)
 {
 	return stream_connection_send_idr_request(&session->stream_connection);
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_session_set_controller_state2(ChiakiSession *session, ChiakiControllerState *state)
+{
+	ChiakiErrorCode err = chiaki_mutex_lock(&session->stream_connection.feedback_sender_mutex);
+	if(err != CHIAKI_ERR_SUCCESS)
+		return err;
+	session->controller_state2 = *state;
+	if(session->stream_connection.feedback_sender2_active)
+		chiaki_feedback_sender_set_controller_state(&session->stream_connection.feedback_sender2, &session->controller_state2);
+	chiaki_mutex_unlock(&session->stream_connection.feedback_sender_mutex);
+	return CHIAKI_ERR_SUCCESS;
 }
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_set_controller_state(ChiakiSession *session, ChiakiControllerState *state)

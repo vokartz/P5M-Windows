@@ -1142,12 +1142,17 @@ beach:
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_state(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, ChiakiFeedbackState *feedback_state)
 {
+	return chiaki_takion_send_feedback_state_ex(takion, seq_num, feedback_state, 0, -1, 0);
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_state_ex(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, ChiakiFeedbackState *feedback_state, uint8_t header_byte, int patch_offset, uint8_t patch_value)
+{
 	uint8_t buf[0xc + CHIAKI_TAKION_EXT_HEADER_SIZE + CHIAKI_FEEDBACK_STATE_BUF_SIZE_MAX];
 	size_t ext = takion->ext_size;
 	buf[0] = TAKION_PACKET_TYPE_FEEDBACK_STATE;
 	memset(buf + 1, 0, ext);
 	*((chiaki_unaligned_uint16_t *)(buf + 1 + ext)) = htons(seq_num);
-	buf[3 + ext] = 0; // TODO
+	buf[3 + ext] = header_byte; // unknown, 0 in every capture (P5M experiment: a controller number)
 	*((chiaki_unaligned_uint32_t *)(buf + 4 + ext)) = 0; // key pos
 	*((chiaki_unaligned_uint32_t *)(buf + 8 + ext)) = 0; // gmac
 	size_t buf_sz;
@@ -1161,6 +1166,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_state(ChiakiTakion *ta
 		// v12 and v20 use the same 28 byte state
 		buf_sz = 0xc + ext + CHIAKI_FEEDBACK_STATE_BUF_SIZE_V12;
 		chiaki_feedback_state_format_v12(buf + 0xc + ext, feedback_state);
+		if(patch_offset >= 0 && patch_offset < CHIAKI_FEEDBACK_STATE_BUF_SIZE_V12)
+			buf[0xc + ext + patch_offset] = patch_value;
 	}
 	return takion_send_feedback_packet(takion, buf, buf_sz, ext);
 }
@@ -1220,6 +1227,11 @@ beach:
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_history(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, uint8_t *payload, size_t payload_size)
 {
+	return chiaki_takion_send_feedback_history_ex(takion, seq_num, payload, payload_size, 0);
+}
+
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_history_ex(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, uint8_t *payload, size_t payload_size, uint8_t header_byte)
+{
 	size_t ext = takion->ext_size;
 	size_t buf_size = 0xc + ext + payload_size;
 	uint8_t *buf = malloc(buf_size);
@@ -1228,7 +1240,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_history(ChiakiTakion *
 	buf[0] = TAKION_PACKET_TYPE_FEEDBACK_HISTORY;
 	memset(buf + 1, 0, ext);
 	*((chiaki_unaligned_uint16_t *)(buf + 1 + ext)) = htons(seq_num);
-	buf[3 + ext] = 0; // TODO
+	buf[3 + ext] = header_byte; // unknown, 0 in every capture
 	*((chiaki_unaligned_uint32_t *)(buf + 4 + ext)) = 0; // key pos
 	*((chiaki_unaligned_uint32_t *)(buf + 8 + ext)) = 0; // gmac
 	memcpy(buf + 0xc + ext, payload, payload_size);

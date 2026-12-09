@@ -499,6 +499,12 @@ static ChiakiErrorCode psn_connect(Ps5Session *s, const Ps5ConnectInfo *info)
 }
 
 /* ---- API ---- */
+/* set by ps5_pad2_enable before a session is created (a new field in Ps5ConnectInfo would
+ * change its layout for callers built against the older header) */
+static int pad2_wanted = 0;
+
+PS5SHIM_API void ps5_pad2_enable(int32_t mode) { pad2_wanted = mode >= 0 && mode <= 4 ? mode : 0; }
+
 PS5SHIM_API int32_t ps5_version(void) { return PS5SHIM_VERSION; }
 
 PS5SHIM_API const char *ps5_error_string(int32_t err) { return chiaki_error_string((ChiakiErrorCode)err); }
@@ -574,6 +580,7 @@ PS5SHIM_API Ps5Session *ps5_session_create(const Ps5ConnectInfo *info,
 		goto fail;
 	s->session_inited = 1;
 	s->holepunch = NULL; /* owned by the session now */
+	s->session.pad2_mode = (uint8_t)pad2_wanted;
 
 	ChiakiAudioSink sink;
 	chiaki_opus_decoder_get_sink(&s->opus, &sink);
@@ -630,7 +637,7 @@ PS5SHIM_API void ps5_session_destroy(Ps5Session *s)
 	free(s);
 }
 
-PS5SHIM_API int32_t ps5_session_set_pad(Ps5Session *s, const Ps5Pad *p)
+static void pad_to_state(const Ps5Pad *p, ChiakiControllerState *out)
 {
 	ChiakiControllerState st;
 	chiaki_controller_state_set_idle(&st);
@@ -649,7 +656,23 @@ PS5SHIM_API int32_t ps5_session_set_pad(Ps5Session *s, const Ps5Pad *p)
 	st.accel_x = p->accel[0]; st.accel_y = p->accel[1]; st.accel_z = p->accel[2];
 	st.orient_x = p->orient[0]; st.orient_y = p->orient[1];
 	st.orient_z = p->orient[2]; st.orient_w = p->orient[3];
+	*out = st;
+}
+
+PS5SHIM_API int32_t ps5_session_set_pad(Ps5Session *s, const Ps5Pad *p)
+{
+	ChiakiControllerState st;
+	pad_to_state(p, &st);
 	return chiaki_session_set_controller_state(&s->session, &st);
+}
+
+PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *p)
+{
+	if(!s->session_inited || !s->session.pad2_mode)
+		return CHIAKI_ERR_SUCCESS;
+	ChiakiControllerState st;
+	pad_to_state(p, &st);
+	return chiaki_session_set_controller_state2(&s->session, &st);
 }
 
 PS5SHIM_API int32_t ps5_session_set_pin(Ps5Session *s, const char *pin)

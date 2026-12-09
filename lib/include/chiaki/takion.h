@@ -311,6 +311,13 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_mic_packet(ChiakiTakion *takion
  */
 CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_history(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, uint8_t *payload, size_t payload_size);
 
+/**
+ * P5M experiment (a second controller): the same two packets with the header's unknown byte
+ * set by the caller and, for the state, one byte of the payload (patch_offset < 0: none).
+ */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_state_ex(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, ChiakiFeedbackState *feedback_state, uint8_t header_byte, int patch_offset, uint8_t patch_value);
+CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_send_feedback_history_ex(ChiakiTakion *takion, ChiakiSeqNum16 seq_num, uint8_t *payload, size_t payload_size, uint8_t header_byte);
+
 #define CHIAKI_TAKION_V9_AV_HEADER_SIZE_VIDEO 0x17
 #define CHIAKI_TAKION_V9_AV_HEADER_SIZE_AUDIO 0x12
 

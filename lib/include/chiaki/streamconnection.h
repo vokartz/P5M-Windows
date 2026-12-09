@@ -72,6 +72,12 @@ typedef struct chiaki_stream_connection_t
 	 * protects feedback_sender and feedback_sender_active
 	 */
 	ChiakiMutex feedback_sender_mutex;
+	// P5M experiment: the sender of a second controller (session->pad2_mode), under the same mutex
+	ChiakiFeedbackSender feedback_sender2;
+	bool feedback_sender2_active;
+	// P5M: the takion is being closed or is closed: nothing is sent through it any more
+	bool takion_gone;
+	uint8_t rumble_byte0;
 
 	/**
 	 * signaled on change of state_finished or should_stop

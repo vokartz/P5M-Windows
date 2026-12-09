@@ -150,6 +150,7 @@ static void p5m_pad_info_fields(ChiakiStreamConnection *sc, const uint8_t *p, P5
 	uint8_t index = p[0] & 0x0f;
 	if(index != sc->player_index)
 	{
+		CHIAKI_LOGI(sc->log, "[pad-info] player index %u (first byte %#x)", (unsigned)index, (unsigned)p[0]);
 		f->player_index = true;
 		sc->player_index = index;
 	}
@@ -183,6 +184,7 @@ static void stream_connection_takion_data_pad_info(ChiakiStreamConnection *strea
 static void stream_connection_takion_data_trigger_effects(ChiakiStreamConnection *stream_connection, uint8_t *buf, size_t buf_size);
 static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream_connection);
 static ChiakiErrorCode stream_connection_send_controller_connection(ChiakiStreamConnection *stream_connection);
+static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStreamConnection *stream_connection, int controller_id);
 static ChiakiErrorCode stream_connection_enable_microphone(ChiakiStreamConnection *stream_connection);
 static ChiakiErrorCode stream_connection_send_disconnect(ChiakiStreamConnection *stream_connection);
 static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_connection, uint8_t *buf, size_t buf_size);
@@ -241,6 +243,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->should_stop = false;
 	stream_connection->remote_disconnected = false;
 	stream_connection->p5m_low_since_ms = 0;
+	stream_connection->feedback_sender2_active = false;
+	stream_connection->takion_gone = true;
+	stream_connection->rumble_byte0 = 0;
 	stream_connection->p5m_loss_at_ms = 0;
 	stream_connection->p5m_nudge_at_ms = 0;
 	stream_connection->p5m_nudge_step = 0;
@@ -532,6 +537,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	stream_connection->state_finished = false;
 	stream_connection->state_failed = false;
 	err = chiaki_takion_connect(&stream_connection->takion, &takion_info, socket);
+	stream_connection->takion_gone = err != CHIAKI_ERR_SUCCESS;
 
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
@@ -648,7 +654,30 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	}
 	stream_connection->feedback_sender_active = true;
 	chiaki_feedback_sender_set_controller_state(&stream_connection->feedback_sender, &session->controller_state);
+	// P5M experiment: a second controller. Nobody outside Sony knows how its packets look;
+	// the protocol has a controller id in the connection message and the console numbers
+	// the pads in what it sends, that is all. Modes 1..3 send its state with the index in
+	// one of three places, mode 4 only announces it.
+	if(session->pad2_mode >= 1 && session->pad2_mode <= 3)
+	{
+		ChiakiErrorCode e2 = chiaki_feedback_sender_init_ex(&stream_connection->feedback_sender2, &stream_connection->takion,
+				1, session->pad2_mode, &stream_connection->feedback_sender);
+		if(e2 == CHIAKI_ERR_SUCCESS)
+		{
+			stream_connection->feedback_sender2_active = true;
+			chiaki_feedback_sender_set_controller_state(&stream_connection->feedback_sender2, &session->controller_state2);
+		}
+		else
+			CHIAKI_LOGE(stream_connection->log, "[pad2] the second controller's sender did not start");
+	}
 	chiaki_mutex_unlock(&stream_connection->feedback_sender_mutex);
+	if(session->pad2_mode)
+	{
+		ChiakiErrorCode e2 = stream_connection_send_controller_connection_id(stream_connection, 1);
+		CHIAKI_LOGI(stream_connection->log, "[pad2] experiment mode %u: a second controller (id 1) announced to the console: %s; its state is %s",
+				(unsigned)session->pad2_mode, chiaki_error_string(e2),
+				stream_connection->feedback_sender2_active ? "sent" : "not sent");
+	}
 
 	stream_connection->state = STATE_IDLE;
 	stream_connection->state_finished = false;
@@ -677,6 +706,12 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_run(ChiakiStreamConnectio
 	err = chiaki_mutex_lock(&stream_connection->feedback_sender_mutex);
 	assert(err == CHIAKI_ERR_SUCCESS);
 	stream_connection->feedback_sender_active = false;
+	if(stream_connection->feedback_sender2_active)
+	{
+		// before the first one: it takes its sequence numbers from it
+		stream_connection->feedback_sender2_active = false;
+		chiaki_feedback_sender_fini(&stream_connection->feedback_sender2);
+	}
 	chiaki_feedback_sender_fini(&stream_connection->feedback_sender);
 	chiaki_mutex_unlock(&stream_connection->feedback_sender_mutex);
 
@@ -708,6 +743,10 @@ err_congestion_control:
 close_takion:
 	chiaki_mutex_unlock(&stream_connection->state_mutex);
 
+	// P5M: closing destroys the takion's mutexes. A key frame request that came after it
+	// (an app's "no picture" watchdog, one second after the console had closed the stream)
+	// locked a destroyed mutex, and Android ended the app for it.
+	stream_connection->takion_gone = true;
 	chiaki_takion_close(&stream_connection->takion);
 	CHIAKI_LOGI(session->log, "StreamConnection closed takion");
 
@@ -831,6 +870,12 @@ static void stream_connection_takion_data_rumble(ChiakiStreamConnection *stream_
 		CHIAKI_LOGE(stream_connection->log, "StreamConnection got rumble packet with size %#llx < 3",
 				(unsigned long long)buf_size);
 		return;
+	}
+	// P5M experiment: the first byte may say which controller the vibration is for
+	if(buf[0] != stream_connection->rumble_byte0)
+	{
+		stream_connection->rumble_byte0 = buf[0];
+		CHIAKI_LOGI(stream_connection->log, "[pad2] vibration message: first byte now %#x", (unsigned)buf[0]);
 	}
 	ChiakiEvent event = { 0 };
 	event.type = CHIAKI_EVENT_RUMBLE;
@@ -1642,6 +1687,12 @@ static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream
 
 static ChiakiErrorCode stream_connection_send_controller_connection(ChiakiStreamConnection *stream_connection)
 {
+	return stream_connection_send_controller_connection_id(stream_connection, -1);
+}
+
+/* controller_id < 0: the message as it always was (no id in it) */
+static ChiakiErrorCode stream_connection_send_controller_connection_id(ChiakiStreamConnection *stream_connection, int controller_id)
+{
 	ChiakiSession *session = stream_connection->session;
 	tkproto_TakionMessage msg;
 	memset(&msg, 0, sizeof(msg));
@@ -1650,7 +1701,9 @@ static ChiakiErrorCode stream_connection_send_controller_connection(ChiakiStream
 	msg.has_controller_connection_payload = true;
 	msg.controller_connection_payload.has_connected = true;
 	msg.controller_connection_payload.connected = true;
-	msg.controller_connection_payload.has_controller_id = false;
+	msg.controller_connection_payload.has_controller_id = controller_id >= 0;
+	if(controller_id >= 0)
+		msg.controller_connection_payload.controller_id = controller_id;
 	msg.controller_connection_payload.has_controller_type = true;
 	msg.controller_connection_payload.controller_type = session->connect_info.enable_dualsense
 		? tkproto_ControllerConnectionPayload_ControllerType_DUALSENSE
@@ -1879,6 +1932,8 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_debug_bitrate(ChiakiStreamC
 
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_idr_request(ChiakiStreamConnection *stream_connection)
 {
+	if(stream_connection->takion_gone)
+		return CHIAKI_ERR_DISCONNECTED;
 	tkproto_TakionMessage msg = { 0 };
 	msg.type = tkproto_TakionMessage_PayloadType_IDRREQUEST;
 

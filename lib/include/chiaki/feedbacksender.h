@@ -37,6 +37,16 @@ typedef struct chiaki_feedback_sender_t
 	int history_tail_resends;
 	uint64_t history_last_ms;
 
+	// P5M experiment: a sender for a second controller. pad_index 0 is the usual one and
+	// sends exactly what it always sent. Where the index goes is a guess (pad_index_mode):
+	// 1 the header's unknown byte, 2 state byte 0x19, 3 state byte 0x1a (history packets
+	// carry it in the header byte in every mode). Sequence numbers come from seq_owner, so
+	// they only ever rise on the connection whatever the console keys them by.
+	uint8_t pad_index;
+	uint8_t pad_index_mode;
+	struct chiaki_feedback_sender_t *seq_owner;
+	ChiakiMutex seq_mutex;
+
 	bool should_stop;
 	ChiakiControllerState controller_state_prev;
 	ChiakiControllerState controller_state_history_prev;
@@ -48,6 +58,8 @@ typedef struct chiaki_feedback_sender_t
 } ChiakiFeedbackSender;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion);
+/** seq_owner must outlive this sender (NULL: its own sequence numbers) */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init_ex(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion, uint8_t pad_index, uint8_t pad_index_mode, ChiakiFeedbackSender *seq_owner);
 CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_sender);
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(ChiakiFeedbackSender *feedback_sender, ChiakiControllerState *state);
 

@@ -118,6 +118,14 @@ PS5SHIM_API int32_t ps5_session_request_idr(Ps5Session *s);
 PS5SHIM_API int32_t ps5_session_goto_bed(Ps5Session *s);
 PS5SHIM_API void ps5_session_stats(Ps5Session *s, Ps5Stats *out);
 
+/* Experiment: a second controller on the same connection. Whether the console takes one, and
+ * in which form, is not known. mode 0 = off (default), 1..3 = its state is sent with the
+ * controller number in one of three places, 4 = it is only announced. Call before
+ * ps5_session_create; it holds for the sessions created after it. */
+PS5SHIM_API void ps5_pad2_enable(int32_t mode);
+/* The second controller's state (ignored while the experiment is off). */
+PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *pad);
+
 /* PSN console list (needs a valid token). Returns count written, <0 on error. */
 typedef struct {
 	char name[32];
