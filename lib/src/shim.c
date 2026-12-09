@@ -94,17 +94,17 @@ static void haptics_frame_cb(uint8_t *buf, size_t size, void *user)
 		if(ar > pr) pr = ar;
 	}
 	int32_t ml = (int32_t)(sl / (int64_t)n), mr = (int32_t)(sr / (int64_t)n);
-	/* P5M: haptic waves are short and far from full scale; the mean alone (x3, cut under 8)
-	 * left most of them at 0 and the pad never moved. Take the stronger of mean x6 and the
-	 * peak, cut only under 3 of 255. */
-	int32_t vl = ml * 6 > pl ? ml * 6 : pl;
-	int32_t vr = mr * 6 > pr ? mr * 6 : pr;
-	int32_t L = (int32_t)((int64_t)vl * 255 / 32767);
-	int32_t R = (int32_t)((int64_t)vr * 255 / 32767);
+	/* As chiaki-ng does it at its "Normal" strength (gui/src/streamsession.cpp): the mean x2
+	 * as a 16-bit motor value, nothing at 100 or less, at least 512, and the 8 high bits of it
+	 * go to the pad. (P5M had the stronger of mean x6 and the peak here, because the pad never
+	 * moved; the pad was a DualShock 4 copy that ignores Android's vibration road, and with
+	 * it moving every light knock felt hard.) */
+	int32_t vl = ml * 2, vr = mr * 2;
+	if(vl <= 100) vl = 0; else if(vl < 512) vl = 512;
+	if(vr <= 100) vr = 0; else if(vr < 512) vr = 512;
+	int32_t L = vl >> 8, R = vr >> 8;
 	if(L > 255) L = 255;
 	if(R > 255) R = 255;
-	if(L < 3) L = 0;
-	if(R < 3) R = 0;
 
 	const uint64_t now = chiaki_time_now_monotonic_ms();
 	s->hap_last_ms = now;
@@ -118,9 +118,10 @@ static void haptics_frame_cb(uint8_t *buf, size_t size, void *user)
 	if(ml > s->hap_mean_max) s->hap_mean_max = ml;
 	if(mr > s->hap_mean_max) s->hap_mean_max = mr;
 
-	/* only on a real change: a stream of identical events would restart the motors */
+	/* only on a real change: a stream of identical events would restart the motors (the
+	 * levels are small now, so a small step counts) */
 	if((L == 0) != (s->haptic_l == 0) || (R == 0) != (s->haptic_r == 0)
-		|| abs(L - s->haptic_l) > 16 || abs(R - s->haptic_r) > 16)
+		|| abs(L - s->haptic_l) > 3 || abs(R - s->haptic_r) > 3)
 	{
 		s->haptic_l = L;
 		s->haptic_r = R;
