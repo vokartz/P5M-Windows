@@ -166,7 +166,7 @@ static bool controller_state_equals_for_feedback_state(ChiakiControllerState *a,
 /* a second controller's sender in a mode that sends nothing */
 static bool feedback_sender_muted(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
 {
-	return feedback_sender->pad_index && (mode == 0 || mode == 4 || mode > 8);
+	return feedback_sender->pad_index && (mode == 0 || mode == 4 || mode > 10);
 }
 
 CHIAKI_EXPORT void chiaki_feedback_sender_set_pad_mode(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
@@ -207,7 +207,9 @@ static void feedback_sender_send_state(ChiakiFeedbackSender *feedback_sender, co
 		{
 			case 2: patch_offset = 0x19; break;
 			case 3: patch_offset = 0x1a; break;
-			case 5: patch_offset = 0; patch_value = 0xa0 | feedback_sender->pad_index; break;
+			case 5:
+			case 9:
+			case 10: patch_offset = 0; patch_value = 0xa0 | (feedback_sender->pad_index & 3); break;
 			default: header_byte = feedback_sender->pad_index; break;
 		}
 	}
@@ -266,6 +268,15 @@ static void feedback_sender_flush_history_locked(ChiakiFeedbackSender *feedback_
 	feedback_sender->history_dirty = false;
 }
 
+/* a seated player's events carry its pad number in the low bits of their first byte */
+static void feedback_sender_push(ChiakiFeedbackSender *feedback_sender, ChiakiFeedbackHistoryEvent *event)
+{
+	uint8_t mode = feedback_sender->pad_index_mode;
+	if(feedback_sender->pad_index && (mode == 9 || mode == 10))
+		event->buf[0] |= feedback_sender->pad_index & 3;
+	chiaki_feedback_history_buffer_push(&feedback_sender->history_buf, event);
+}
+
 static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender, const ChiakiControllerState *state_prev, const ChiakiControllerState *state_now)
 {
 	for(size_t i=0; i<CHIAKI_CONTROLLER_TOUCHES_MAX; i++)
@@ -275,7 +286,7 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 			ChiakiFeedbackHistoryEvent event;
 			chiaki_feedback_history_event_set_touchpad(&event, false, (uint8_t)state_prev->touches[i].id,
 					state_prev->touches[i].x, state_prev->touches[i].y);
-			chiaki_feedback_history_buffer_push(&feedback_sender->history_buf, &event);
+			feedback_sender_push(feedback_sender, &event);
 			feedback_sender->history_dirty = true;
 			feedback_sender_flush_history_locked(feedback_sender);
 		}
@@ -287,7 +298,7 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 			ChiakiFeedbackHistoryEvent event;
 			chiaki_feedback_history_event_set_touchpad(&event, true, (uint8_t)state_now->touches[i].id,
 					state_now->touches[i].x, state_now->touches[i].y);
-			chiaki_feedback_history_buffer_push(&feedback_sender->history_buf, &event);
+			feedback_sender_push(feedback_sender, &event);
 			feedback_sender->history_dirty = true;
 			feedback_sender_flush_history_locked(feedback_sender);
 		}
@@ -309,7 +320,7 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 				CHIAKI_LOGE(feedback_sender->log, "Feedback Sender failed to format button history event for button id %llu", (unsigned long long)button_id);
 				continue;
 			}
-			chiaki_feedback_history_buffer_push(&feedback_sender->history_buf, &event);
+			feedback_sender_push(feedback_sender, &event);
 			feedback_sender->history_dirty = true;
 			feedback_sender_flush_history_locked(feedback_sender);
 		}
@@ -321,7 +332,7 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 		ChiakiErrorCode err = chiaki_feedback_history_event_set_button(&event, CHIAKI_CONTROLLER_ANALOG_BUTTON_L2, state_now->l2_state);
 		if(err == CHIAKI_ERR_SUCCESS)
 		{
-			chiaki_feedback_history_buffer_push(&feedback_sender->history_buf, &event);
+			feedback_sender_push(feedback_sender, &event);
 			feedback_sender->history_dirty = true;
 			feedback_sender_flush_history_locked(feedback_sender);
 		}
@@ -335,7 +346,7 @@ static void feedback_sender_record_history(ChiakiFeedbackSender *feedback_sender
 		ChiakiErrorCode err = chiaki_feedback_history_event_set_button(&event, CHIAKI_CONTROLLER_ANALOG_BUTTON_R2, state_now->r2_state);
 		if(err == CHIAKI_ERR_SUCCESS)
 		{
-			chiaki_feedback_history_buffer_push(&feedback_sender->history_buf, &event);
+			feedback_sender_push(feedback_sender, &event);
 			feedback_sender->history_dirty = true;
 			feedback_sender_flush_history_locked(feedback_sender);
 		}

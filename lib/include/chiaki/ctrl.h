@@ -80,6 +80,11 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_keyboard_reject(ChiakiCtrl *ctrl);
 CHIAKI_EXPORT ChiakiErrorCode ctrl_message_go_home(ChiakiCtrl *ctrl);
 CHIAKI_EXPORT ChiakiErrorCode ctrl_message_set_fallback_session_id(ChiakiCtrl *ctrl);
 CHIAKI_EXPORT void ctrl_enable_features(ChiakiCtrl *ctrl);
+/** P5M: a second player's seat. kind 0 = user join (0x68: the player's 8-byte PSN account id
+ * as in connect_info.psn_account_id, pad, control type 3), 1 = pad join (0x08: pad, 3),
+ * 2 = leave (0x09: pad). The console answers with 0x8068 / 0x8008 / 0x8009 and may ask for
+ * a passcode (0x64) or an Easy Sign-In (0x61); each answer comes as CHIAKI_EVENT_PAD_SEAT. */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_pad_seat(ChiakiCtrl *ctrl, int kind, const uint8_t *account_id, uint8_t pad);
 
 #ifdef __cplusplus
 }

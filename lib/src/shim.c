@@ -456,6 +456,20 @@ static void event_cb(ChiakiEvent *e, void *user)
 			s->ev(PS5_EV_TRIGGER, e->trigger_effects.type_left | (e->trigger_effects.type_right << 8), 0, hex, s->user);
 			break;
 		}
+		case CHIAKI_EVENT_PAD_SEAT:
+		{
+			static const char digits[] = "0123456789abcdef";
+			char hex[2 * sizeof(e->pad_seat.data) + 1];
+			size_t n = e->pad_seat.size;
+			for(size_t i = 0; i < n; i++)
+			{
+				hex[i * 2] = digits[e->pad_seat.data[i] >> 4];
+				hex[i * 2 + 1] = digits[e->pad_seat.data[i] & 0xf];
+			}
+			hex[n * 2] = 0;
+			s->ev(PS5_EV_PAD_SEAT, e->pad_seat.msg_type, (int32_t)n, hex, s->user);
+			break;
+		}
 		default:
 			break;
 	}
@@ -680,6 +694,15 @@ PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *p)
 	ChiakiControllerState st;
 	pad_to_state(p, &st);
 	return chiaki_session_set_controller_state2(&s->session, &st);
+}
+
+PS5SHIM_API int32_t ps5_session_pad_seat(Ps5Session *s, int32_t kind, const uint8_t *account_id, int32_t pad)
+{
+	if(!s->session_inited || !s->session.pad2_mode)
+		return CHIAKI_ERR_UNINITIALIZED;
+	if(pad < 1 || pad > 3)
+		return CHIAKI_ERR_INVALID_DATA;
+	return chiaki_ctrl_pad_seat(&s->session.ctrl, kind, account_id, (uint8_t)pad);
 }
 
 PS5SHIM_API int32_t ps5_session_set_pin(Ps5Session *s, const char *pin)

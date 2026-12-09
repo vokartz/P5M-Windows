@@ -54,6 +54,9 @@ enum {
 	PS5_EV_AUDIO_FORMAT = 6, /* a = channels, b = rate */
 	PS5_EV_TRIGGER = 7,      /* adaptive triggers: a = effect type of L2 | of R2 << 8,
 	                            msg = 40 hex digits, the 10 parameter bytes of L2 then of R2 */
+	PS5_EV_PAD_SEAT = 8,     /* a second player's seat: a = the console's ctrl message (0x8068
+	                            seated?, 0x8008, 0x8009 left, 0x64 passcode, 0x61 Easy Sign-In,
+	                            0x0a pad dropped), msg = its payload in hex */
 };
 typedef void (*Ps5EventCb)(int32_t type, int32_t a, int32_t b, const char *msg, void *user);
 
@@ -130,6 +133,11 @@ PS5SHIM_API void ps5_pad2_enable(int32_t mode);
 PS5SHIM_API int32_t ps5_session_pad2_mode(Ps5Session *s, int32_t mode);
 /* The second controller's state (ignored while the experiment is off). */
 PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *pad);
+/* A second player's seat on the console (needs ps5_pad2_enable != 0 before the session):
+ * kind 0 = join with the player's 8-byte PSN account id, 1 = join without an account,
+ * 2 = leave. pad 1..3. The answers come as PS5_EV_PAD_SEAT; on a yes the second controller
+ * goes as that pad by itself (form 9). */
+PS5SHIM_API int32_t ps5_session_pad_seat(Ps5Session *s, int32_t kind, const uint8_t *account_id, int32_t pad);
 
 /* PSN console list (needs a valid token). Returns count written, <0 on error. */
 typedef struct {

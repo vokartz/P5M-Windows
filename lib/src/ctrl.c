@@ -372,6 +372,61 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_keyboard_reject(ChiakiCtrl *ctrl)
 	return chiaki_ctrl_send_message(ctrl, CTRL_MESSAGE_TYPE_KEYBOARD_CLOSE_REQ, reject, 4);
 }
 
+CHIAKI_EXPORT ChiakiErrorCode chiaki_ctrl_pad_seat(ChiakiCtrl *ctrl, int kind, const uint8_t *account_id, uint8_t pad)
+{
+	// P5M: the layout of the Switch client akira (xlanor/chiaki-ng, branch libnx), the one
+	// open client that seats more than one player
+	uint8_t buf[16];
+	memset(buf, 0, sizeof(buf));
+	switch(kind)
+	{
+		case 0:
+			if(!account_id)
+				return CHIAKI_ERR_INVALID_DATA;
+			memcpy(buf, account_id, 8);
+			buf[8] = pad;
+			buf[9] = 3;
+			CHIAKI_LOGI(ctrl->session->log, "[seat] asking the console to seat a player as pad %u (0x68)", (unsigned)pad);
+			return chiaki_ctrl_send_message(ctrl, 0x68, buf, 16);
+		case 1:
+			buf[0] = pad;
+			buf[1] = 3;
+			CHIAKI_LOGI(ctrl->session->log, "[seat] asking the console to seat pad %u without an account (0x08)", (unsigned)pad);
+			return chiaki_ctrl_send_message(ctrl, 0x08, buf, 2);
+		case 2:
+			buf[0] = pad;
+			CHIAKI_LOGI(ctrl->session->log, "[seat] pad %u leaves (0x09)", (unsigned)pad);
+			return chiaki_ctrl_send_message(ctrl, 0x09, buf, 1);
+		default:
+			return CHIAKI_ERR_INVALID_DATA;
+	}
+}
+
+static void ctrl_message_received_pad_seat(ChiakiCtrl *ctrl, uint16_t msg_type, uint8_t *payload, size_t payload_size)
+{
+	CHIAKI_LOGI(ctrl->session->log, "[seat] console answered with %#x, %zu bytes:", (unsigned)msg_type, payload_size);
+	if(payload_size)
+		chiaki_log_hexdump(ctrl->session->log, CHIAKI_LOG_INFO, payload, payload_size);
+	// a seated pad: its input goes with the pad number from now on; a pad gone: silent again
+	ChiakiSession *session = ctrl->session;
+	if(session->pad2_mode)
+	{
+		if((msg_type == 0x8068 || msg_type == 0x8008) && payload_size >= 2 && payload[1] == 0)
+			stream_connection_set_pad2_mode(&session->stream_connection, 9);
+		else if(msg_type == 0x8008 && payload_size == 1 && payload[0] == 0)
+			stream_connection_set_pad2_mode(&session->stream_connection, 9);
+		else if(msg_type == 0x8009 || msg_type == 0x0a)
+			stream_connection_set_pad2_mode(&session->stream_connection, 0);
+	}
+	ChiakiEvent event = { 0 };
+	event.type = CHIAKI_EVENT_PAD_SEAT;
+	event.pad_seat.msg_type = msg_type;
+	event.pad_seat.size = (uint8_t)(payload_size < sizeof(event.pad_seat.data) ? payload_size : sizeof(event.pad_seat.data));
+	if(event.pad_seat.size)
+		memcpy(event.pad_seat.data, payload, event.pad_seat.size);
+	chiaki_session_send_event(session, &event);
+}
+
 static ChiakiErrorCode ctrl_connect(ChiakiCtrl *ctrl);
 static void ctrl_message_received(ChiakiCtrl *ctrl, uint16_t msg_type, uint8_t *payload, size_t payload_size);
 
@@ -901,6 +956,15 @@ static void ctrl_message_received(ChiakiCtrl *ctrl, uint16_t msg_type, uint8_t *
 			break;
 		case CTRL_MESSAGE_TYPE_SWITCH_TO_STREAM_CONNECTION:
 			ctrl_message_received_switch_to_stream_connection(ctrl, payload, payload_size);
+			break;
+		// P5M: a second player's seat (chiaki_ctrl_pad_seat)
+		case 0x8068:
+		case 0x8008:
+		case 0x8009:
+		case 0x64:
+		case 0x61:
+		case 0x0a:
+			ctrl_message_received_pad_seat(ctrl, msg_type, payload, payload_size);
 			break;
 		default:
 			// P5M: the type is logged: one such message came about a second before the

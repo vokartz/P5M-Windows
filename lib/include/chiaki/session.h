@@ -172,6 +172,7 @@ typedef enum {
 	CHIAKI_EVENT_TRIGGER_INTENSITY,
 	CHIAKI_EVENT_VIDEO_FEC_FAILURE,
 	CHIAKI_EVENT_LED_BRIGHTNESS, // P5M: led_brightness (0 = 100%, 1 = 50%, 2 = 25%)
+	CHIAKI_EVENT_PAD_SEAT, // P5M: the console's answer about a second player's seat (pad_seat)
 } ChiakiEventType;
 
 typedef struct chiaki_event_t
@@ -198,6 +199,12 @@ typedef struct chiaki_event_t
 		ChiakiDualSenseEffectIntensity intensity;
 		char server_nickname[0x20];
 		ChiakiVideoFecFailureEvent video_fec_failure;
+		struct
+		{
+			uint16_t msg_type; // 0x8068, 0x8008, 0x8009, 0x64, 0x61 or 0x0a
+			uint8_t size;
+			uint8_t data[32];
+		} pad_seat;
 	};
 } ChiakiEvent;
 

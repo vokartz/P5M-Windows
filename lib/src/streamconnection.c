@@ -1941,7 +1941,11 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_debug_bitrate(ChiakiStreamC
  * 6 as 1, announced as a DualShock 4
  * 7 as 1, and the first controller announced again with id 0 before it
  * 8 as 1, and its PS button sent as an XMB command for player 1 (the protocol's one
- *   message that carries a player number) */
+ *   message that carries a player number)
+ * 9 a seated player (chiaki_ctrl_pad_seat, set on the console's yes): the first byte of
+ *   its state 0xa0 | pad and of its history events 0x80 / 0xc0 / 0xd0 | pad, as akira
+ *   sends it; nothing announced
+ * 10 as 9, and announced as controller id 1 */
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnection *stream_connection, uint8_t mode)
 {
 	if(mode > STREAM_CONNECTION_PAD2_MODES)
@@ -1957,7 +1961,9 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnec
 	// differ in how it is announced), and that it is gone when the experiment is switched off
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
 	const char *told = "nothing";
-	if(mode)
+	if(mode == 9)
+		told = "nothing (the player was seated on ctrl)";
+	else if(mode)
 	{
 		if(mode == 7)
 		{
