@@ -1989,6 +1989,26 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnec
 	return err;
 }
 
+/* P5M: the PS4-era pad join of xlanor/chiaki-ng (branch libnx, chiaki_session_couch_join_ps4)
+ * is three steps: CONTROLLERCONNECTION for the pad (id = pad), its presence event
+ * {0x80 | pad, 0xbf}, then ctrl 0x08 {pad, 3}. A bare 0x08 was refused by a PS5 (2026-12-10);
+ * this sends the first two, the caller the third. The pad's state is not sent (form 4) until
+ * the console seats it: input for a pad it has not seated makes it close the stream. */
+CHIAKI_EXPORT ChiakiErrorCode stream_connection_ps4_join_prepare(ChiakiStreamConnection *stream_connection)
+{
+	ChiakiErrorCode err = stream_connection_set_pad2_mode(stream_connection, 4);
+	CHIAKI_LOGI(stream_connection->log, "[seat] PS4 join, step 1: pad 1 announced (CONTROLLERCONNECTION id 1): %s", chiaki_error_string(err));
+	if(err != CHIAKI_ERR_SUCCESS)
+		return err;
+	chiaki_mutex_lock(&stream_connection->feedback_sender_mutex);
+	err = stream_connection->feedback_sender2_active && !stream_connection->takion_gone
+		? chiaki_feedback_sender_send_presence(&stream_connection->feedback_sender2, true)
+		: CHIAKI_ERR_DISCONNECTED;
+	chiaki_mutex_unlock(&stream_connection->feedback_sender_mutex);
+	CHIAKI_LOGI(stream_connection->log, "[seat] PS4 join, step 2: presence on for pad 1 {0x81, 0xbf}: %s", chiaki_error_string(err));
+	return err;
+}
+
 /* P5M experiment (mode 8): the PS button of player `player_id` as an XMB command */
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_xmb_command(ChiakiStreamConnection *stream_connection, int player_id)
 {

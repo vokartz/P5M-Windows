@@ -169,6 +169,14 @@ static bool feedback_sender_muted(ChiakiFeedbackSender *feedback_sender, uint8_t
 	return feedback_sender->pad_index && (mode == 0 || mode == 4 || mode > 10);
 }
 
+/* P5M: as xlanor/chiaki-ng (branch libnx) chiaki_session_couch_send_presence does it: one
+ * history packet with one event, the event count in the header byte */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_send_presence(ChiakiFeedbackSender *feedback_sender, bool present)
+{
+	uint8_t buf[2] = { (uint8_t)(0x80 | (feedback_sender->pad_index & 3)), present ? 0xbf : 0x9f };
+	return chiaki_takion_send_feedback_history_ex(feedback_sender->takion, feedback_sender_next_seq(feedback_sender, true), buf, sizeof(buf), 1);
+}
+
 CHIAKI_EXPORT void chiaki_feedback_sender_set_pad_mode(ChiakiFeedbackSender *feedback_sender, uint8_t mode)
 {
 	chiaki_mutex_lock(&feedback_sender->state_mutex);

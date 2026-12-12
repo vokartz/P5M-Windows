@@ -131,6 +131,8 @@ CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_idr_request(ChiakiStreamCon
 #define STREAM_CONNECTION_PAD2_MODES 10
 /** P5M experiment: how the second controller is sent from now on (0 off .. 10); needs ps5_pad2_enable before the session */
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_set_pad2_mode(ChiakiStreamConnection *stream_connection, uint8_t mode);
+/* P5M: the first two steps of the PS4-era pad join: pad 1 announced, its presence on */
+CHIAKI_EXPORT ChiakiErrorCode stream_connection_ps4_join_prepare(ChiakiStreamConnection *stream_connection);
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_xmb_command(ChiakiStreamConnection *stream_connection, int player_id);
 CHIAKI_EXPORT ChiakiErrorCode stream_connection_send_debug_bitrate(ChiakiStreamConnection *stream_connection, bool send_toggle, bool send_change, float change);
 

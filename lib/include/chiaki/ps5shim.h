@@ -135,7 +135,8 @@ PS5SHIM_API int32_t ps5_session_pad2_mode(Ps5Session *s, int32_t mode);
 PS5SHIM_API int32_t ps5_session_set_pad2(Ps5Session *s, const Ps5Pad *pad);
 /* A second player's seat on the console (needs ps5_pad2_enable != 0 before the session):
  * kind 0 = join with the player's 8-byte PSN account id, 1 = join without an account,
- * 2 = leave. pad 1..3. The answers come as PS5_EV_PAD_SEAT; on a yes the second controller
+ * 2 = leave, 3 = the PS4-era join in full (pad 1 announced, its presence on, then 0x08; pad 1
+ * only). pad 1..3. The answers come as PS5_EV_PAD_SEAT; on a yes the second controller
  * goes as that pad by itself (form 9). */
 PS5SHIM_API int32_t ps5_session_pad_seat(Ps5Session *s, int32_t kind, const uint8_t *account_id, int32_t pad);
 

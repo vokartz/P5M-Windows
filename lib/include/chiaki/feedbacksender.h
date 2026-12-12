@@ -63,6 +63,8 @@ typedef struct chiaki_feedback_sender_t
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion);
 /** seq_owner must outlive this sender (NULL: its own sequence numbers) */
 CHIAKI_EXPORT void chiaki_feedback_sender_set_pad_mode(ChiakiFeedbackSender *feedback_sender, uint8_t mode);
+/* P5M: the PS4-era presence event of this sender's pad, {0x80 | pad, 0xbf on / 0x9f off}, sent at once */
+CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_send_presence(ChiakiFeedbackSender *feedback_sender, bool present);
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_init_ex(ChiakiFeedbackSender *feedback_sender, ChiakiTakion *takion, uint8_t pad_index, uint8_t pad_index_mode, ChiakiFeedbackSender *seq_owner);
 CHIAKI_EXPORT void chiaki_feedback_sender_fini(ChiakiFeedbackSender *feedback_sender);
 CHIAKI_EXPORT ChiakiErrorCode chiaki_feedback_sender_set_controller_state(ChiakiFeedbackSender *feedback_sender, ChiakiControllerState *state);

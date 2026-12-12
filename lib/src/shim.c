@@ -703,6 +703,16 @@ PS5SHIM_API int32_t ps5_session_pad_seat(Ps5Session *s, int32_t kind, const uint
 		return CHIAKI_ERR_UNINITIALIZED;
 	if(pad < 1 || pad > 3)
 		return CHIAKI_ERR_INVALID_DATA;
+	if(kind == 3)
+	{
+		// the PS4-era join in full: steps 1 and 2 on the stream, step 3 is 0x08 on ctrl
+		if(pad != 1)
+			return CHIAKI_ERR_INVALID_DATA;
+		ChiakiErrorCode err = stream_connection_ps4_join_prepare(&s->session.stream_connection);
+		if(err != CHIAKI_ERR_SUCCESS)
+			return err;
+		kind = 1;
+	}
 	return chiaki_ctrl_pad_seat(&s->session.ctrl, kind, account_id, (uint8_t)pad);
 }
 
